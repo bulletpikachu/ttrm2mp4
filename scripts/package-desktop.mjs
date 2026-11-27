@@ -121,4 +121,17 @@ for(const {platform,arch} of targets){
     }],
   }));
 }
+// Packaging renames the Electron binary and adds resources after Electron's
+// own ad-hoc signature, so the original seal no longer matches the bundle.
+// A quarantined app with a broken seal is reported as "damaged" by Gatekeeper.
+// Re-seal each Mac bundle ad hoc so downloaded copies get the normal
+// unidentified-developer prompt instead. This is not Developer ID signing.
+for(const directory of built){
+  const app=path.join(directory,'ttrm2mp4.app');
+  try{await access(app);}catch{continue;}
+  if(process.platform!=='darwin'){console.warn(`Skipping ad-hoc signing of ${app}: codesign requires macOS.`);continue;}
+  await execFileAsync('codesign',['--force','--deep','--sign','-',app]);
+  await execFileAsync('codesign',['--verify','--deep','--strict',app]);
+  console.log(`Signed ${app} (ad hoc)`);
+}
 console.log('Portable app folders:',built.join('\n'));

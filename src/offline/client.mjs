@@ -9,39 +9,39 @@ export function patchClient(source,{audioOnlyParticles=false,appearance=null}={}
     if (source.split(needle).length !== 2) throw Error(`Pinned client patch mismatch: ${needle.slice(0, 80)}`);
     source = source.replace(needle, replacement);
   }
-  replace('xt("entry_button").addEventListener("click",(function(e){let t=', 'xt("entry_button").addEventListener("click",(window.__offlineEntryBound=true,function(e){if(window.__offlineMode){yn.login("offline","000000000000000000000000","offline-replay",!1);yn.setRole("anon");document.body.classList.add("anon");xt("entry_form").classList.add("hidden");En.finish();return}let t=');
+  replace('At("entry_button").addEventListener("click",(function(e){let t=', 'At("entry_button").addEventListener("click",(window.__offlineEntryBound=true,function(e){if(window.__offlineMode){xn.login("offline","000000000000000000000000","offline-replay",!1);xn.setRole("anon");document.body.classList.add("anon");At("entry_form").classList.add("hidden");Mn.finish();return}let t=');
   replace('const s={get id(){return n.id},get state()', 'const s={get _ctx(){return n},get id(){return n.id},get state()');
-  replace('Zl=new o.Application({','window.__nativePixi=o,Zl=new o.Application({');
-  replace('window.DEVHOOK_LOAD_REPLAY_RAW=e=>', `window.__native={get games(){return ha},get soloReplay(){return ki},get app(){return Zl},get foreground(){return ec},get pixi(){return window.__nativePixi},get settings(){return ot},get audio(){return La}};window.DEVHOOK_LOAD_REPLAY_RAW=e=>`);
+  replace('nc=new o.Application({','window.__nativePixi=o,nc=new o.Application({');
+  replace('window.DEVHOOK_LOAD_REPLAY_RAW=e=>', `window.__native={get games(){return ua},get soloReplay(){return wi},get app(){return nc},get foreground(){return sc},get pixi(){return window.__nativePixi},get settings(){return at},get audio(){return za}};window.DEVHOOK_LOAD_REPLAY_RAW=e=>`);
   // The countdown can reveal a replay board after the tick that updates animations.
   // Give it the opening slide position before the exporter can draw it.
   replace(
-    'case"slow":kc.animate(this.self.hm.H.holder,{0:{"pivot.y":Ss(Bc.x*this.H+1600)},1:{"pivot.y":Ss(Bc.x*this.Hh)}},.5,a(.06,.18,.42,1.16));break;',
+    'case"slow":Bc.animate(this.self.hm.H.holder,{0:{"pivot.y":Ss(zc.x*this.H+1600)},1:{"pivot.y":Ss(zc.x*this.Hh)}},.5,a(.06,.18,.42,1.16));break;',
     `case "slow": {
       const holder = this.self.hm.H.holder;
-      const startPivot = Ss(Bc.x * this.H + 1600);
+      const startPivot = Ss(zc.x * this.H + 1600);
       if (this.options.display_replay) holder.pivot.y = startPivot;
-      kc.animate(holder, {0: {"pivot.y": startPivot}, 1: {"pivot.y": Ss(Bc.x * this.Hh)}}, .5, a(.06, .18, .42, 1.16));
+      Bc.animate(holder, {0: {"pivot.y": startPivot}, 1: {"pivot.y": Ss(zc.x * this.Hh)}}, .5, a(.06, .18, .42, 1.16));
       break;
     }`,
   );
-  replace('if(a<=0)return null;const r=e.createBufferSource();r.buffer=b;', 'if(a<=0)return null;if(window.__offlineSfx){const q={buffer:b,offset:o.offset,length:o.len,gain:a,pan:"minimal"!==ot.video.graphics?s:0,rate:"minimal"!==ot.video.graphics?i:1,time:e.currentTime,stop:Infinity};window.__offlineSfx.push(q);const token={};C.set(token,{stop:(t=0)=>{q.stop=Math.min(q.stop,t||e.currentTime)}});return token}const r=e.createBufferSource();r.buffer=b;');
+  replace('if(a<=0)return null;const r=e.createBufferSource();r.buffer=b;', 'if(a<=0)return null;if(window.__offlineSfx){const q={buffer:b,offset:o.offset,length:o.len,gain:a,pan:"minimal"!==at.video.graphics?s:0,rate:"minimal"!==at.video.graphics?i:1,time:e.currentTime,stop:Infinity};window.__offlineSfx.push(q);const token={};C.set(token,{stop:(t=0)=>{q.stop=Math.min(q.stop,t||e.currentTime)}});return token}const r=e.createBufferSource();r.buffer=b;');
   replace('BgmKill:h,BgmFadeOut:_', '_context:e,BgmKill:h,BgmFadeOut:_');
   replace('async function p(t,l,p){if(o===t)return;', 'function p(...args){const task=__offlinePlayBgm(...args),jobs=window.__offlineBgmJobs??=new Set;jobs.add(task);task.then(()=>jobs.delete(task),()=>jobs.delete(task));return task}async function __offlinePlayBgm(t,l,p){if(o===t)return;');
   replace('await d(t);const u=await e.decodeAudioData(s.get(t).slice(0));','await d(t);const u=window.__offlineDecodedBgm?.get(t)??await e.decodeAudioData(s.get(t).slice(0));');
   replace('BgmLoadFile:d,BgmSetVolume:', 'BgmLoadFile:d,BgmPreloadDecoded:async t=>{await d(t);const buffers=window.__offlineDecodedBgm??=new Map;if(!buffers.has(t))buffers.set(t,await e.decodeAudioData(s.get(t).slice(0)))},BgmSetVolume:');
-  replace('i||document.body.classList.contains("banstatus_restrict")||lr.connect()', 'void 0');
+  replace('i||document.body.classList.contains("banstatus_restrict")||cr.connect()', 'void 0');
   const video=appearance?.video;
   if (video && Object.keys(video).length) {
-    replace('function gt(){const e=localStorage.getItem("userConfig");',
-      'function gt(){__offlineLoadConfig();Object.assign(ot.video,'+JSON.stringify(video)+')}function __offlineLoadConfig(){const e=localStorage.getItem("userConfig");');
+    replace('function ft(){const e=localStorage.getItem("userConfig");',
+      'function ft(){__offlineLoadConfig();Object.assign(at.video,'+JSON.stringify(video)+')}function __offlineLoadConfig(){const e=localStorage.getItem("userConfig");');
   }
   const minos=appearance?.assets?.['/res/skins/minos/connected.png'];
   const ghost=appearance?.assets?.['/res/skins/ghost/connected.png'];
   if (minos || ghost) {
-    const start='Mc=(()=>{function e(e,t,n=255,s=1,i={}){let a=Ic[e]';
-    const connected=(minos?'Ic.tetrio=Ic.connected_test;':'')+(ghost?'Ec.tetrio=Ec.connected_test;':'');
-    replace(start,'Mc=(()=>{'+connected+start.slice('Mc=(()=>{'.length));
+    const start='Oc=(()=>{function e(e,t,n=255,s=1,i={}){let a=Dc[e]';
+    const connected=(minos?'Dc.tetrio=Dc.connected_test;':'')+(ghost?'Wc.tetrio=Wc.connected_test;':'');
+    replace(start,'Oc=(()=>{'+connected+start.slice('Oc=(()=>{'.length));
   }
   return audioOnlyParticles?patchAudioOnlyParticles(source):source;
 }
