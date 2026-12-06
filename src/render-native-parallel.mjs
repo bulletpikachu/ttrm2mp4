@@ -61,8 +61,11 @@ async function main(){
   const appearance=o.appearance&&path.resolve(o.appearance);
   if(!/\.mp4$/i.test(output))throw Error('Output must be an MP4');
   const {rounds,roundNumbers}=await readReplay(input,o.rounds);
-  if(!o.overwrite)for(const target of reportFile?[output,directory,reportFile]:[output,directory]){try{await access(target);throw Error('Output exists: '+target)}catch(error){if(error.code!=='ENOENT')throw error}}
-  await mkdir(path.dirname(output),{recursive:true});await mkdir(directory,{recursive:true});
+  const exportRoundFiles=rounds.length>1;
+  const checkTargets=reportFile?[output,reportFile]:[output];
+  if(exportRoundFiles)checkTargets.push(directory);
+  if(!o.overwrite)for(const target of checkTargets){try{await access(target);throw Error('Output exists: '+target)}catch(error){if(error.code!=='ENOENT')throw error}}
+  await mkdir(path.dirname(output),{recursive:true});if(exportRoundFiles)await mkdir(directory,{recursive:true});
   const temp=await mkdtemp(path.join(windows?tmpdir():path.dirname(output),windows?'replay-win-parallel-':'.replay-render-parallel-'));
   const rawDirectory=path.join(temp,'raw');await mkdir(rawDirectory);
   let assignments=Array.from({length:Math.min(jobs,rounds.length)},()=>({rounds:[],frames:0}));
@@ -170,15 +173,17 @@ async function main(){
     if(seen.has(report.round))throw Error('Round was produced twice: '+report.round);seen.add(report.round);
     if(!Number.isInteger(report.round)||report.round<1||report.round>rounds.length||report.partial||report.fps!==fps||report.sampleRate!==48000)throw Error('Invalid worker round report');
     const sourceRound=roundNumbers?.[report.round-1]??report.round;
-    const target=path.join(directory,`round-${String(sourceRound).padStart(2,'0')}.mp4`);
+    const target=exportRoundFiles?path.join(directory,`round-${String(sourceRound).padStart(2,'0')}.mp4`):null;
     if(dedicatedAudio){
       await leaderReady;if(report.audioFromLeader!==true||report.pcmSha256!==null)throw Error('Invalid video-only round report');
       const expected=leader.timelineRounds.find(round=>round.round===report.round);if(!expected||expected.startFrame!==report.startFrame||expected.endFrame!==report.endFrame)throw Error('Video-only round timeline differs from audio leader');
       const first=Math.round(report.startFrame/fps*leader.sampleRate)*8,last=Math.round(report.endFrame/fps*leader.sampleRate)*8,pcm=path.join(rawDirectory,`round-${report.round}.f32`),expectedPCM=leaderPCM.subarray(first,last);
       await writeFile(pcm,expectedPCM,{flag:'wx'});const written=await readFile(pcm);if(!written.equals(expectedPCM))throw Error('Written round PCM differs from the complete audio leader');report.pcmSha256=createHash('sha256').update(written).digest('hex');verifyRoundAudio(report);
       pendingAudio.set(report.round,report);pumpVideo();
-      await packageRound(report,pcm,target);
-      const published={...report,...(mfAudio?{audioEncoder:"aac_mf"}:{}),path:target,publishedSeconds:(performance.now()-start)/1000};reports.set(report.round,published);console.log(`Round ${sourceRound} saved: ${target} (${published.publishedSeconds.toFixed(2)}s elapsed; continuous leader PCM verified)`);return;
+      if(exportRoundFiles)await packageRound(report,pcm,target);
+      const published={...report,...(mfAudio?{audioEncoder:"aac_mf"}:{}),path:target,publishedSeconds:(performance.now()-start)/1000};reports.set(report.round,published);
+      if(exportRoundFiles)console.log(`Round ${sourceRound} saved: ${target} (${published.publishedSeconds.toFixed(2)}s elapsed; continuous leader PCM verified)`);
+      return;
     }
     if(!o['stream-audio']){await leaderReady;verifyRoundAudio(report);}
     else{
@@ -195,9 +200,9 @@ async function main(){
         }
       }
     }
-    await publishFile(report.path,target);
+    if(exportRoundFiles)await publishFile(report.path,target);
     const published={...report,path:target,publishedSeconds:(performance.now()-start)/1000};reports.set(report.round,published);
-    console.log(`Round ${sourceRound} saved: ${target} (${published.publishedSeconds.toFixed(2)}s elapsed${published.pcmMatchesMaster?'; continuous PCM verified':''})`);
+    if(exportRoundFiles)console.log(`Round ${sourceRound} saved: ${target} (${published.publishedSeconds.toFixed(2)}s elapsed${published.pcmMatchesMaster?'; continuous PCM verified':''})`);
   }
   try{
     if(o['central-encoder']){
@@ -255,7 +260,7 @@ async function main(){
     }else await publishFile(path.join(temp,'master.mp4'),output);
     hostTimings.publishedSeconds=(performance.now()-start)/1000;
     const elapsedSeconds=(performance.now()-start)/1000,duration=leader.count/fps;
-    const report={input,output,width,height,fps,clientVersion:leader.clientVersion,networkingDisabled:true,graphicsPreset:leader.graphicsPreset,pipeline:windows?'parallel-native-angle-d3d11-nvenc':o['central-encoder']?'parallel-native-angle-central-x264':'parallel-native-angle-iosurface-x264',jobs:assignments.length,threads:windows?null:threads,deterministic:true,count:leader.count,samples:leader.samples,duration,sampleRate:leader.sampleRate,audioPCMHash:leader.audioPCMHash,...(dedicatedAudio?{masterMux:continuousResult,audioReference:{pcmSha256:leader.audioPCMHash,samples:leader.samples,source:"complete-native-audio-leader"}}:windows?{continuousMux:continuousResult}:{continuousAudio:continuousResult}),rounds:ordered,elapsedSeconds,speedup:duration/elapsedSeconds,audioLeader:{audioOnly:leader.audioOnly,audioOnlyParticleUpdates:leader.audioOnlyParticleUpdates,encoderMode:leader.encoderMode,elapsedSeconds:leader.elapsedSeconds,hostTimings:leader.hostTimings,timings:leader.timings,nativeWebGL:leader.nativeWebGL},workers:workerReports.map((r,i)=>({rounds:assignments[i].rounds,elapsedSeconds:r.elapsedSeconds,timings:r.timings,nativeWebGL:r.nativeWebGL})),missingAssets:workerReports.flatMap(r=>r.missingAssets),clientErrors:workerReports.flatMap(r=>r.clientErrors)};
+    const report={input,output,width,height,fps,clientVersion:leader.clientVersion,networkingDisabled:true,graphicsPreset:leader.graphicsPreset,pipeline:windows?'parallel-native-angle-d3d11-nvenc':o['central-encoder']?'parallel-native-angle-central-x264':'parallel-native-angle-iosurface-x264',jobs:assignments.length,threads:windows?null:threads,deterministic:true,count:leader.count,samples:leader.samples,duration,sampleRate:leader.sampleRate,audioPCMHash:leader.audioPCMHash,...(dedicatedAudio?{masterMux:continuousResult,audioReference:{pcmSha256:leader.audioPCMHash,samples:leader.samples,source:"complete-native-audio-leader"}}:windows?{continuousMux:continuousResult}:{continuousAudio:continuousResult}),rounds:exportRoundFiles?ordered:[],elapsedSeconds,speedup:duration/elapsedSeconds,audioLeader:{audioOnly:leader.audioOnly,audioOnlyParticleUpdates:leader.audioOnlyParticleUpdates,encoderMode:leader.encoderMode,elapsedSeconds:leader.elapsedSeconds,hostTimings:leader.hostTimings,timings:leader.timings,nativeWebGL:leader.nativeWebGL},workers:workerReports.map((r,i)=>({rounds:assignments[i].rounds,elapsedSeconds:r.elapsedSeconds,timings:r.timings,nativeWebGL:r.nativeWebGL})),missingAssets:workerReports.flatMap(r=>r.missingAssets),clientErrors:workerReports.flatMap(r=>r.clientErrors)};
     if(windows){report.hostTimings=hostTimings;report.prefixWorkers=prefixWorkers;report.dedicatedAudio=dedicatedAudio;report.frameRanges=frameRanges;if(frameRanges)report.frameSimulationWeight=frameSimulationWeight;if(mfAudio)report.audioEncoding={codec:"aac_mf",bitrate:192000,inputFormat:"s16",paddingBlockSamples:2048,flushPaddingSamples:2048,trimEncodedPadding:true,masterPackets:masterAudioPackets};report.leaderIndex=leaderIndex;if(profileDirectory)report.workerProfiles=profileDirectory;report.workers.forEach((worker,i)=>{worker.hostTimings=workerReports[i].hostTimings;worker.renderSeconds=workerReports[i].renderSeconds;if(frameRanges){worker.frameWindow=workerReports[i].frameWindow;worker.frameVerification=workerReports[i].frameVerification;worker.encodedCount=workerReports[i].encodedCount;worker.completedFrameWindow=workerReports[i].completedFrameWindow;worker.warmups=workerReports[i].warmups;}if(prefixWorkers){worker.prefixVerification=workerReports[i].prefixVerification;worker.timelineVerification=workerReports[i].timelineVerification;worker.videoOnlyWorker=workerReports[i].videoOnlyWorker;worker.count=workerReports[i].count;worker.completedPrefix=workerReports[i].completedPrefix;}});}
     if(appearance){
       report.appearance={

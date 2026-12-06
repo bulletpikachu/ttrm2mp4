@@ -25,7 +25,7 @@ npm run prepare-client -- example.ttrm
 npm run render -- example.ttrm output.mp4
 ```
 
-The default is 1080p at 60 fps. The command saves the main MP4 and writes individual clips to `output-rounds/` as they finish.
+The default is 1080p at 60 fps. For multi-round renders, the command saves the main MP4 and writes individual clips to `output-rounds/` as they finish.
 
 ```sh
 npm run render -- example.ttrm highlights.mp4 --rounds 1,3,5

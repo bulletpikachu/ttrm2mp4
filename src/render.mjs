@@ -64,7 +64,7 @@ async function runEncoder(video, audio, output, fps, sampleRate,encodedAudio=fal
     '-filter_threads','1',
     '-r', String(fps), '-i', video,...(encodedAudio?[]:['-f', 'f32le', '-ar', String(sampleRate), '-ac', '2']), '-i', audio,
     '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a',encodedAudio?'copy':'aac','-threads','1',...(encodedAudio?[]:['-b:a', '192k']),
-    ...index, output], { stdio: ['ignore', 'ignore', 'pipe'] });
+    '-movie_timescale', String(sampleRate), ...index, output], { stdio: ['ignore', 'ignore', 'pipe'] });
   let errors = '';
   child.stderr.on('data', data => { errors = (errors + data).slice(-6000); });
   const [code] = await once(child, 'exit');
@@ -180,8 +180,10 @@ async function main() {
     if(!options.overwrite){try{await access(reference);throw Error('Reference output exists: '+reference)}catch(e){if(e.code!=='ENOENT')throw e}}
     await mkdir(path.dirname(reference),{recursive:true});
   }
+  const exportRounds=!!options['export-rounds']&&(selectedRounds!==null||(!round&&rounds.length>1));
+  const streamMux=exportRounds&&selectedRounds===null&&process.env.REPLAY_STREAM_MUX==='1';
   const roundsDirectory=output.replace(/\.mp4$/i,'-rounds');
-  if(options['export-rounds']&&!options.overwrite){try{await access(roundsDirectory);throw Error('Round output directory exists: '+roundsDirectory)}catch(e){if(e.code!=='ENOENT')throw e}}
+  if(exportRounds&&!options.overwrite){try{await access(roundsDirectory);throw Error('Round output directory exists: '+roundsDirectory)}catch(e){if(e.code!=='ENOENT')throw e}}
   const directory = path.resolve(options.client);
   try { await access(path.join(directory, 'manifest.json')); }
   catch { throw Error('Local client is missing. Run npm run prepare-client -- example.ttrm once while online.'); }
@@ -231,7 +233,7 @@ async function main() {
       if(options.engine!=='electron')throw Error('Decoded audio caching requires Electron');
       await context.addInitScript({content:`window.__audioDecodeCacheDirectory=${JSON.stringify(audioCacheDirectory)};\n`+await readFile(path.join(here,'offline/audio-decode-cache.js'),'utf8')});
     }
-    if(options['export-rounds'])await context.addInitScript({content:(await readFile(path.join(here,'offline/audio-graph.js'),'utf8'))+'\n'+(await readFile(path.join(here,'offline/audio.js'),'utf8'))});
+    if(exportRounds)await context.addInitScript({content:(await readFile(path.join(here,'offline/audio-graph.js'),'utf8'))+'\n'+(await readFile(path.join(here,'offline/audio.js'),'utf8'))});
     else await context.addInitScript({ path: path.join(here, 'offline/audio.js') });
     page = electronApp ? await electronApp.firstWindow() : await context.newPage();
     await page.setViewportSize({width,height:height+(options['surface-stream']?8:0)});page.setDefaultTimeout(60000);
@@ -296,16 +298,25 @@ async function main() {
       document.querySelectorAll(startSelector)[(round || 1) - 1].click();
       if (!singleplayer) document.getElementById(round ? 'replaytools_button_end' : 'replaytools_button_nextround').click();
     }, { round,deterministic,singleplayer,startSelector });
-    await page.evaluate(async () => {
+    const textureFailures = await page.evaluate(async () => {
       await document.fonts.ready;
+      const textures = Object.values(__native.pixi.utils.BaseTextureCache).filter(texture => texture.resource?.source instanceof HTMLImageElement);
+      const results = await Promise.allSettled(textures.map(texture => texture.resource.load()));
+      return results.filter(entry => entry.status === 'rejected').length;
     });
+    if (textureFailures) {
+      await cache.refresh?.();
+      const missingAssets = [...cache.missing].filter(key => /https:\/\/tetr\.io\/res\//.test(key) && !/\/res\/supporter-perk-/.test(key));
+      if (missingAssets.length) throw Error(`Offline assets missing. Refresh the local client:\n${missingAssets.join('\n')}`);
+      throw Error(`Failed to decode ${textureFailures} replay texture(s).`);
+    }
     video = await open(path.join(temp, 'video.h264'), 'wx');audio = await open(path.join(temp, 'audio.f32'), 'wx');
     await page.exposeBinding('__writeVideo', async (_, bytes) => writeVideo(Buffer.from(bytes,'base64')));
     await page.exposeBinding('__startFFmpegVideo',(_,settings)=>fallbackVideo.start(settings));
     await page.exposeBinding('__writeRawVideo',(_,bytes)=>fallbackVideo.write(Buffer.from(bytes,'base64')));
     await page.exposeBinding('__finishFFmpegVideo',()=>fallbackVideo.finish());
     await page.exposeBinding('__writeAudio', async (_, bytes) => { await audio.write(Buffer.from(bytes, 'base64')); });
-    if(options['export-rounds']){
+    if(exportRounds){
       await mkdir(roundsDirectory,{recursive:true});
       await page.exposeBinding('__beginRound',async(_,data)=>{
         if(roundPublicationFailure)throw roundPublicationFailure;
@@ -319,7 +330,7 @@ async function main() {
         const name=`round-${String(sourceRound).padStart(2,'0')}${data.partial?'-partial':''}.mp4`;
         const target=path.join(roundsDirectory,name),stem=path.join(temp,`round-${data.round}`),staged=stem+'.mp4';
         await rename(path.join(temp,'round.h264'),stem+'.h264');await rename(path.join(temp,'round.f32'),stem+'.f32');
-        if(selectedRounds===null&&process.env.REPLAY_STREAM_MUX==='1'){
+        if(streamMux){
           continuousMux??=createContinuousMux(ffmpeg,path.join(temp,'movie.mp4'),fps,data.sampleRate,maxSeconds*fps);
           continuousMux.append(stem+'.h264',stem+'.f32',data);
         }else if(selectedRounds===null&&process.env.REPLAY_STREAM_AUDIO==='1'){
@@ -363,7 +374,7 @@ async function main() {
     if(cpuEncoder){
       await page.exposeBinding('__commitNativeSegment',async()=>{
         const source=path.join(temp,'native-segment.h264');
-        if(selectedRounds===null&&process.env.REPLAY_STREAM_MUX!=='1')await video.write(await readFile(source));
+        if(selectedRounds===null&&!streamMux)await video.write(await readFile(source));
         if(roundVideo){await roundVideo.close();roundVideo=null;await rename(source,path.join(temp,'round.h264'));}
       });
       await page.evaluate(settings=>window.__nativeEncoderOptions=settings,{output:path.join(temp,'native-segment.h264'),audio:path.join(temp,'audio.f32'),roundAudio:path.join(temp,'round.f32'),qualitySamples:options['quality-samples']?path.resolve(options['quality-samples']):null,qualityInputsOnly:!!options['quality-inputs-only'],overwrite:!!options.overwrite,directory:path.join(here,'experimental/native'),angle:angleLibrary,windowsCodec:windowsEncoder?path.resolve(here,'../.native-deps/windows-gpu/windows-encoder.node'):null});
@@ -418,7 +429,7 @@ async function main() {
     const audioPCMHash=videoOnlyWorker?null:audioHash.digest('hex');if(videoOnlyWorker&&audioBytes)throw Error('Video-only worker unexpectedly wrote master audio');if(result.audioPCMHash&&result.audioPCMHash!==audioPCMHash)throw Error('Written PCM differs from the native mixer output');result.audioPCMHash=audioPCMHash;
     if(continuousAudio)result.continuousAudio=await continuousAudio.finish(audioPCMHash,result.samples*8);
     if(continuousMux)result.continuousMux=await continuousMux.finish(audioPCMHash,result.samples*8,result.count);
-    if(options['export-rounds']&&!videoOnlyWorker){
+    if(exportRounds&&!videoOnlyWorker){
       const pcm=await open(path.join(temp,'audio.f32'),'r');
       try{
         const bytes=Buffer.alloc(262144);

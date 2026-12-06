@@ -7,6 +7,30 @@ import {readReplay} from './replay.mjs';
 import {electronExecutable,engineEnvironment,resourcePath} from './runtime.mjs';
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
 const allowed=address=>{try{return /(^|\.)tetr\.io$/.test(new URL(address).hostname);}catch{return false;}};
+const zenithMods=['invisible','messy','volatile','nohold','doublehole','allspin','gravity','expert','duo','snowman'];
+const replayAssetPaths=[
+  '/res/skins/board/generic/board.png?v=3',
+  '/res/skins/board/generic/queue.png',
+  '/res/skins/board/generic/grid.png',
+  '/res/skins/board/zenith/base.2x.png',
+  '/res/skins/board/zenith/zenithrank.png',
+  '/res/skins/board/zenith/expert.2x.png',
+  '/res/skins/board/zenith/reversed.2x.png',
+  '/res/skins/board/zenith/duoleft.2x.png',
+  '/res/skins/board/zenith/duoright.2x.png',
+  '/res/skins/board/zenith/expert-duoleft.2x.png',
+  '/res/skins/board/zenith/expert-duoright.2x.png',
+  '/res/skins/board/zenith/reversed-duoleft.2x.png',
+  '/res/skins/board/zenith/reversed-duoright.2x.png',
+  '/res/voidhole.png',
+  '/res/voidhole-inner.png',
+  '/res/skins/minos/_bomb.png',
+  '/res/skins/minos/_bomb.2x.png',
+  '/res/particles/vbox.png',
+  '/res/particles/bubble.png',
+  '/res/particles/ricegrain.png',
+  ...zenithMods.flatMap(mod=>[`/res/zenith-mods/pbicons-tetra/${mod}.png`,`/res/zenith-mods/pbicons-tetra/${mod}_reversed.png`]),
+];
 export async function validatePreparedClient(directory,{verifyPatch=true}={}){
   const manifest=JSON.parse(await readFile(path.join(directory,'manifest.json'),'utf8'));
   if(manifest.format!==1||!manifest.entries||typeof manifest.game!=='string'||!manifest.entries[manifest.game]||!manifest.entries['GET https://tetr.io/'])throw Error('Incomplete TETR.IO game files');
@@ -99,8 +123,8 @@ export async function prepareClient({replayPath,directory,engine='electron',chro
       document.getElementById('replaytools_button_10x').click();
     },replayInput.singleplayer);
     for(let i=0;i<25;i++){check();await page.waitForTimeout(1000);}
-    report('Downloading backgrounds and music',.7);
-    const urls=[...Array.from({length:35},(_,i)=>`https://tetr.io/res/bg/${i+1}.jpg`),'https://tetr.io/res/bgm/shikiichi-made-mousukoshi.mp3'];
+    report('Downloading backgrounds, board assets and music',.7);
+    const urls=[...Array.from({length:35},(_,i)=>`https://tetr.io/res/bg/${i+1}.jpg`),'https://tetr.io/res/bgm/shikiichi-made-mousukoshi.mp3',...replayAssetPaths.map(asset=>`https://tetr.io${asset}`)];
     for(let i=0;i<urls.length;i+=4){
       check();await Promise.all(urls.slice(i,i+4).map(async url=>{
         let error;
@@ -110,7 +134,7 @@ export async function prepareClient({replayPath,directory,engine='electron',chro
         }catch(cause){error=cause;}
         throw Error(`Could not download ${new URL(url).pathname}: ${error.message}`);
       }));
-      report('Downloading backgrounds and music',.7+.15*Math.min(1,(i+4)/urls.length));
+      report('Downloading backgrounds, board assets and music',.7+.15*Math.min(1,(i+4)/urls.length));
     }
     await Promise.all([...pending]);check();
     manifest.game=Object.keys(manifest.entries).find(key=>new URL(key.slice(4)).pathname==='/js/tetrio.js');

@@ -26,11 +26,11 @@ export function validateSettings(settings){
   if(!Number.isInteger(fps)||fps<1||fps>60)throw Error('Frame rate must be 1–60');
   return {outputDirectory,clientDirectory,backend,width,height,fps};
 }
-async function outputPath(directory,input){
+async function outputPath(directory,input,roundsFolder=true){
   const stem=path.basename(input).replace(replayExtension,'');
   for(let i=0;i<1000;i++){
     const target=path.join(directory,`${stem}${i?'-'+(i+1):''}.mp4`);
-    const candidates=[target,target.replace(/\.mp4$/,'-rounds')];
+    const candidates=roundsFolder?[target,target.replace(/\.mp4$/,'-rounds')]:[target];
     const present=await Promise.all(candidates.map(file=>access(file).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;})));
     if(present.every(value=>!value))return target;
   }
@@ -55,7 +55,8 @@ export class RenderJobs extends EventEmitter{
       for(const item of files){
         if(job.cancelled)break;
         const file=await inspectReplay(item.path);
-        const output=await outputPath(settings.outputDirectory,file.path);
+        const roundCount=item.selectedRounds?item.selectedRounds.length:file.rounds;
+        const output=await outputPath(settings.outputDirectory,file.path,roundCount>1);
         if(job.cancelled)break;
         send({type:'started',fileId:item.id,output});
         const args=[file.path,output,'--client',settings.clientDirectory,'--backend',settings.backend,'--width',String(settings.width),'--height',String(settings.height),'--fps',String(settings.fps)];

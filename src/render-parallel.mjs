@@ -25,18 +25,21 @@ async function main() {
   const input=path.resolve(p[0]),output=path.resolve(p[1]);
   if(!/\.mp4$/i.test(output))throw Error('Output must be an MP4.');
   const {rounds}=await readReplay(input);
+  const exportRoundFiles=rounds.length>1;
   const directory=output.replace(/\.mp4$/i,'-rounds'),reportFile=o.report?output.replace(/\.mp4$/i,'.json'):null;
-  if(!o.overwrite)for(const target of reportFile?[output,directory,reportFile]:[output,directory]){
+  const checkTargets=reportFile?[output,reportFile]:[output];
+  if(exportRoundFiles)checkTargets.push(directory);
+  if(!o.overwrite)for(const target of checkTargets){
     try{await access(target);throw Error(`Output exists: ${target}. Use --overwrite.`)}catch(e){if(e.code!=='ENOENT')throw e}
   }
-  await mkdir(directory,{recursive:true});
-  const paths=rounds.map((_,i)=>path.join(directory,`round-${String(i+1).padStart(2,'0')}.mp4`));
+  if(exportRoundFiles)await mkdir(directory,{recursive:true});
+  const paths=exportRoundFiles?rounds.map((_,i)=>path.join(directory,`round-${String(i+1).padStart(2,'0')}.mp4`)):[output];
   const reports=new Array(rounds.length),children=new Set();let failed=false;
   const stop=()=>{failed=true;for(const child of children)child.kill('SIGTERM')};
   process.once('SIGINT',stop);process.once('SIGTERM',stop);
   // Start longer rounds first to reduce idle time at the end of the pool.
   const queue=rounds.map((round,i)=>({i,frames:roundFrameCount(round)})).sort((a,b)=>b.frames-a.frames);
-  console.log(`Rendering ${rounds.length} rounds with ${Math.min(jobs,rounds.length)} workers at ${o.width}×${o.height}/${o.fps} fps.`);
+  console.log(exportRoundFiles?`Rendering ${rounds.length} rounds with ${Math.min(jobs,rounds.length)} workers at ${o.width}×${o.height}/${o.fps} fps.`:`Rendering 1 round at ${o.width}×${o.height}/${o.fps} fps.`);
   try{
     await Promise.all(Array.from({length:Math.min(jobs,rounds.length)},async()=>{
       while(queue.length&&!failed){
@@ -51,22 +54,24 @@ async function main() {
           if(code!==0)throw Error(`Round ${i+1} failed: ${log}`);
           if(!reports[i])throw Error(`Round ${i+1} did not send a render result`);
         }catch(e){stop();throw e}finally{children.delete(child)}
-        console.log(`Round ${i+1} saved: ${paths[i]} (${((performance.now()-start)/1000).toFixed(1)}s elapsed)`);
+        if(exportRoundFiles)console.log(`Round ${i+1} saved: ${paths[i]} (${((performance.now()-start)/1000).toFixed(1)}s elapsed)`);
       }
     }));
     if(failed)throw Error('Parallel render interrupted. Completed round files were preserved.');
-    const temp=await mkdtemp(path.join(path.dirname(output),'.replay-render-'));
-    try{
-      const list=path.join(temp,'rounds.txt');
-      await writeFile(list,paths.map(f=>`file '${f.replace(/'/g,"'\\''")}'`).join('\n')+'\n');
-      const staged=path.join(temp,'combined.mp4');
-      const child=spawn(ffmpeg,['-hide_banner','-loglevel','warning','-nostdin','-y','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',staged],{stdio:['ignore','ignore','pipe']});
-      let errors='';child.stderr.on('data',d=>{errors=(errors+d).slice(-5000)});
-      const [code]=await once(child,'exit');if(code!==0)throw Error('Joining rounds failed: '+errors);
-      await rename(staged,output);
-    }finally{await rm(temp,{recursive:true,force:true})}
+    if(exportRoundFiles){
+      const temp=await mkdtemp(path.join(path.dirname(output),'.replay-render-'));
+      try{
+        const list=path.join(temp,'rounds.txt');
+        await writeFile(list,paths.map(f=>`file '${f.replace(/'/g,"'\\''")}'`).join('\n')+'\n');
+        const staged=path.join(temp,'combined.mp4');
+        const child=spawn(ffmpeg,['-hide_banner','-loglevel','warning','-nostdin','-y','-f','concat','-safe','0','-i',list,'-c','copy','-movflags','+faststart',staged],{stdio:['ignore','ignore','pipe']});
+        let errors='';child.stderr.on('data',d=>{errors=(errors+d).slice(-5000)});
+        const [code]=await once(child,'exit');if(code!==0)throw Error('Joining rounds failed: '+errors);
+        await rename(staged,output);
+      }finally{await rm(temp,{recursive:true,force:true})}
+    }
     const elapsedSeconds=(performance.now()-start)/1000,duration=reports.reduce((s,r)=>s+r.duration,0);
-    const report={input,output,directory,jobs,encoder:o.encoder,queue:Number(o.queue),width:Number(o.width),height:Number(o.height),fps:Number(o.fps),duration,elapsedSeconds,speedup:duration/elapsedSeconds,networkingDisabled:reports.every(r=>r.networkingDisabled),rounds:reports};
+    const report={input,output,directory:exportRoundFiles?directory:null,jobs,encoder:o.encoder,queue:Number(o.queue),width:Number(o.width),height:Number(o.height),fps:Number(o.fps),duration,elapsedSeconds,speedup:duration/elapsedSeconds,networkingDisabled:reports.every(r=>r.networkingDisabled),rounds:exportRoundFiles?reports:[]};
     if(reportFile)await writeFile(reportFile,JSON.stringify(report,null,2)+'\n');
     console.log(`Saved ${output}\n${duration.toFixed(2)}s video in ${elapsedSeconds.toFixed(2)}s (${report.speedup.toFixed(2)}× real time).`);
   }finally{process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop)}

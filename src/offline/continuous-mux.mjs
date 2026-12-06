@@ -13,7 +13,7 @@ export function createContinuousMux(ffmpeg,output,fps,sampleRate,maxFrames=0){
     '-filter_threads','1','-probesize','32768','-analyzeduration','0',
     '-r',String(fps),'-f','h264','-i','pipe:0',
     '-f','f32le','-ar',String(sampleRate),'-ac','2','-i','pipe:3',
-    '-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-threads','1','-b:a','192k',...index,output],{stdio:['pipe','ignore','pipe','pipe']});
+    '-map','0:v:0','-map','1:a:0','-c:v','copy','-c:a','aac','-threads','1','-b:a','192k','-movie_timescale',String(sampleRate),...index,output],{stdio:['pipe','ignore','pipe','pipe']});
   // Windows measurements favor normal priority; Mac retains its tuned default.
   const priority=(process.env.REPLAY_MUX_FOREGROUND??(process.platform==='win32'?'1':'0'))==='1'?0:10;
   if(child.pid)try{setPriority(child.pid,priority)}catch{}

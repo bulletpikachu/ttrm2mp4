@@ -17,10 +17,10 @@ function engine(text){
     constructor(texture){this.texture=texture;this.children=[];this.scale={x:1,y:1,set(v){this.x=this.y=v}};}
     destroy(){this._destroyed=true;}
   }
-  const d={TextureCache:{GetTexture:()=>({width:32,height:32})},Utils:{PackRGB:(r,g,b)=>(r<<16)+(g<<8)+b}},window={};
-  const start=text.indexOf('d.Particle=class'),end=text.indexOf(',d.ParseSimpleParticleOptions=',start);assert(start>0&&end>start);
-  new Function('o','d','window','Math',text.slice(start,end)+';')({Sprite,DEG_TO_RAD:Math.PI/180},d,window,math);
-  return{Particle:d.Particle,window,randomState:()=>[seed,calls]};
+  const h={TextureCache:{GetTexture:()=>({width:32,height:32})},Utils:{PackRGB:(r,g,b)=>(r<<16)+(g<<8)+b}},window={};
+  const start=text.indexOf('h.Particle=class'),end=text.indexOf(',h.ParseSimpleParticleOptions=',start);assert(start>0&&end>start);
+  new Function('o','h','window','Math',text.slice(start,end)+';')({Sprite,DEG_TO_RAD:Math.PI/180},h,window,math);
+  return{Particle:h.Particle,window,randomState:()=>[seed,calls]};
 }
 const reference=engine(source),candidate=engine(patched);
 assert.equal(candidate.Particle.prototype.progress.toString(),reference.Particle.prototype.progress.toString(),'Loading the hook alone changes no updates');
