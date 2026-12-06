@@ -5,7 +5,7 @@ import {Queue} from './Queue';
 import {WindowControls} from './WindowControls';
 import './style.css';
 function App(){
-  const [settings,setSettings]=useState<Settings>({outputDirectory:'',clientDirectory:'',backend:'auto',width:1920,height:1080,fps:60});
+  const [settings,setSettings]=useState<Settings>({outputDirectory:'',clientDirectory:'',backend:'auto',width:1920,height:1080,fps:60,quickplayExtras:false});
   const [files,setFiles]=useState<Replay[]>([]),[busy,setBusy]=useState(false),[drag,setDrag]=useState(false),[error,setError]=useState(''),[stage,setStage]=useState('Ready when you are'),[backend,setBackend]=useState('Automatic'),[progress,setProgress]=useState(0),[logs,setLogs]=useState(''),[cancelling,setCancelling]=useState(false);
   const [ready,setReady]=useState(false),[preparing,setPreparing]=useState(false);
   const [appearance,setAppearance]=useState<Appearance>({videoCount:0,assetCount:0});
@@ -32,7 +32,7 @@ function App(){
     if(event.type==='setup-cancelled'){setStage('Setup cancelled');return;}
     if(event.type==='setup-log'||event.type==='log'){setLogs(value=>value+(event.message||''));return;}
     if(event.type==='backend')setBackend(({mac:'Apple Silicon',portable:'Compatible renderer','windows-nvidia':'NVIDIA native'} as Record<string,string>)[event.backend||'']||'Automatic');
-    if(event.type==='stage')setStage(event.stage||'Preparing export');
+    if(event.type==='stage'){setStage(event.stage||'Preparing export');if(typeof event.progress==='number')setProgress(event.progress);}
     if(event.type==='started'){setProgress(0);setStage('Preparing export');setFiles(value=>value.map(file=>file.id===event.fileId?{...file,status:'Rendering',output:event.output}:file));}
     if(event.type==='progress'){
       if(event.stage)setStage(event.stage);
@@ -108,6 +108,10 @@ function App(){
       <label>Frame rate<select aria-label="Frame rate" value={settings.fps} onChange={event=>setSettings(value=>({...value,fps:Number(event.target.value)}))}><option value={60}>60 fps</option><option value={30}>30 fps</option></select></label>
       </div>
       <label>Rendering backend<select aria-label="Rendering backend" value={settings.backend} onChange={event=>setSettings(value=>({...value,backend:event.target.value}))}><option value="auto">Automatic</option><option value="portable">Compatible browser</option><option value="mac">Apple Silicon native</option><option value="windows-nvidia">Windows NVIDIA native</option></select></label>
+      <label className="option-toggle" title="Render Quick Play replays with live tower parallax, ruler, Hyperspeed HUD, and dynamic music (downloaded on first use)">
+        <input type="checkbox" checked={!!settings.quickplayExtras} onChange={event=>setSettings(value=>({...value,quickplayExtras:event.target.checked}))}/>
+        Quick Play extras
+      </label>
       <label>Save videos to<div className="folder"><input aria-label="Output folder" title={settings.outputDirectory} value={settings.outputDirectory} onChange={event=>setSettings(value=>({...value,outputDirectory:event.target.value}))}/><button aria-label="Choose output folder" onClick={()=>void folder('output')}>Browse</button></div></label>
       <label>TETR.IO game files<div className="folder"><input aria-label="Game files folder" title={settings.clientDirectory} value={settings.clientDirectory} onChange={event=>{setSettings(value=>({...value,clientDirectory:event.target.value}));setReady(false);}}/><button aria-label="Choose game files folder" onClick={()=>void folder('client')}>Browse</button></div></label>
       <button className="secondary setup-refresh" disabled={busy||!files.length} onClick={()=>void setupOnly()}>{ready?'Download fresh game files':'Set up TETR.IO files'}</button>

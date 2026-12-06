@@ -31,7 +31,7 @@ async function publishFile(source,target){
 async function main(){
   const start=performance.now();
   const hostTimings={};
-  const {values:o,positionals:p}=parseArgs({allowPositionals:true,options:{backend:{type:'string',default:'mac'},jobs:{type:'string'},threads:{type:'string'},width:{type:'string',default:'1920'},height:{type:'string',default:'1080'},fps:{type:'string',default:'60'},client:{type:'string',default:defaultClientDirectory},appearance:{type:'string'},rounds:{type:'string'},'central-encoder':{type:'boolean'},'stream-audio':{type:'boolean'},'quality-inputs-only':{type:'boolean'},'quality-samples':{type:'string'},'quality-interval':{type:'string',default:'2'},report:{type:'boolean'},overwrite:{type:'boolean'},help:{type:'boolean'}}});
+  const {values:o,positionals:p}=parseArgs({allowPositionals:true,options:{backend:{type:'string',default:'mac'},jobs:{type:'string'},threads:{type:'string'},width:{type:'string',default:'1920'},height:{type:'string',default:'1080'},fps:{type:'string',default:'60'},client:{type:'string',default:defaultClientDirectory},appearance:{type:'string'},rounds:{type:'string'},'quickplay-extras':{type:'boolean'},'central-encoder':{type:'boolean'},'stream-audio':{type:'boolean'},'quality-inputs-only':{type:'boolean'},'quality-samples':{type:'string'},'quality-interval':{type:'string',default:'2'},report:{type:'boolean'},overwrite:{type:'boolean'},help:{type:'boolean'}}});
   const windows=o.backend==='windows';if(!['mac','windows'].includes(o.backend))throw Error('backend must be mac or windows');
   const mfAudio=windows&&process.env.REPLAY_WINDOWS_MF_AUDIO==='1';
   const dedicatedAudio=windows&&(mfAudio||process.env.REPLAY_DEDICATED_AUDIO==='1');
@@ -93,6 +93,7 @@ async function main(){
     const stem=path.join(temp,name),args=[worker,input,stem+'.mp4','--engine','electron','--native-webgl',windows?'--windows-encoder':'--native-encoder','--export-rounds','--worker-rounds',selection.length?selection.join(','):'none','--width',String(width),'--height',String(height),'--fps',String(fps),'--client',path.resolve(o.client),'--worker-video-dir',rawDirectory,'--overwrite'];
     if(roundNumbers)args.push('--rounds',roundNumbers.join(','));
     if(appearance)args.push('--appearance',appearance);
+    if(o['quickplay-extras'])args.push('--quickplay-extras');
     if(audio)args.push('--worker-audio',path.join(temp,'master.f32'));
     if(frameWindow)args.push('--worker-frames',JSON.stringify(frameWindow));
     if(profileDirectory)args.push('--profile',path.join(profileDirectory,name+'.json'));

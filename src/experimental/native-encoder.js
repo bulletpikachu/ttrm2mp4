@@ -149,7 +149,8 @@ window.__createRawEncoder = ({width,height,fps}) => {
         else{gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,width,height);}
         gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,header);
         if(headerLabel!==label){
-          text.clearRect(0,0,width,headerCanvas.height);text.fillStyle='#080808dd';text.fillRect(0,0,width,height*.065);text.fillStyle='#ff8a00';text.font=`bold ${Math.round(height*.035)}px ${font}`;text.fillText('REPLAY',width*.02,height*.045);text.fillStyle='white';text.font=`${Math.round(height*.027)}px ${font}`;text.fillText(label,width*.15,height*.043);
+          text.clearRect(0,0,width,headerCanvas.height);
+          if(label){text.fillStyle='#080808dd';text.fillRect(0,0,width,height*.065);text.fillStyle='#ff8a00';text.font=`bold ${Math.round(height*.035)}px ${font}`;text.fillText('REPLAY',width*.02,height*.045);text.fillStyle='white';text.font=`${Math.round(height*.027)}px ${font}`;text.fillText(label,width*.15,height*.043);}
           const premultiplied=gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL),flip=gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,headerCanvas);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,premultiplied);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,flip);headerLabel=label;
         }

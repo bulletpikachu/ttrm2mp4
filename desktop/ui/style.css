@@ -182,6 +182,8 @@ select { min-height: 22px; padding: 2px 4px; }
 .help, .appearance-file, .appearance-warning { margin: 5px 0 9px; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .appearance-warning { color: var(--accent); }
 .settings .secondary { min-height: 22px; padding: 2px 4px; font-size: 11px; white-space: normal; }
+.option-toggle { display: flex; align-items: center; gap: 5px; margin: 4px 0 6px; font-weight: 650; }
+.option-toggle input { margin: 0; }
 .appearance-controls { margin-top: 5px; }
 .appearance-controls .text { margin-left: 4px; font-size: 11px; }
 pre { margin: 0; color: var(--muted); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }

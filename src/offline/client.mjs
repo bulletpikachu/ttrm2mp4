@@ -12,7 +12,7 @@ export function patchClient(source,{audioOnlyParticles=false,appearance=null}={}
   replace('vt("entry_button").addEventListener("click",(function(e){let t=', 'vt("entry_button").addEventListener("click",(window.__offlineEntryBound=true,function(e){if(window.__offlineMode){An.login("offline","000000000000000000000000","offline-replay",!1);An.setRole("anon");document.body.classList.add("anon");vt("entry_form").classList.add("hidden");Dn.finish();return}let t=');
   replace('const s={get id(){return n.id},get state()', 'const s={get _ctx(){return n},get id(){return n.id},get state()');
   replace('oc=new o.Application({','window.__nativePixi=o,oc=new o.Application({');
-  replace('window.DEVHOOK_LOAD_REPLAY_RAW=e=>', `window.__native={get games(){return ga},get soloReplay(){return Si},get app(){return oc},get foreground(){return ac},get pixi(){return window.__nativePixi},get settings(){return rt},get audio(){return Ia}};window.DEVHOOK_LOAD_REPLAY_RAW=e=>`);
+  replace('window.DEVHOOK_LOAD_REPLAY_RAW=e=>', `window.__native={get games(){return ga},get soloReplay(){return Si},get app(){return oc},get foreground(){return ac},get pixi(){return window.__nativePixi},get settings(){return rt},get audio(){return Ia},get Zenith(){return tr.Zenith},get zenithAudioParams(){return {La,Sa,Ta,za}},get zenithEngine(){return fe},get zenithStats(){return ni.getZenithStats()},get background(){return Jl},hideMenus(){ji(!1)}};window.DEVHOOK_LOAD_REPLAY_RAW=e=>`);
   // The countdown can reveal a replay board after the tick that updates animations.
   // Give it the opening slide position before the exporter can draw it.
   replace(
@@ -29,7 +29,40 @@ export function patchClient(source,{audioOnlyParticles=false,appearance=null}={}
   replace('BgmKill:h,BgmFadeOut:_', '_context:e,BgmKill:h,BgmFadeOut:_');
   replace('async function p(t,l,p){if(o===t)return;', 'function p(...args){const task=__offlinePlayBgm(...args),jobs=window.__offlineBgmJobs??=new Set;jobs.add(task);task.then(()=>jobs.delete(task),()=>jobs.delete(task));return task}async function __offlinePlayBgm(t,l,p){if(o===t)return;');
   replace('await d(t);const u=await e.decodeAudioData(s.get(t).slice(0));','await d(t);const u=window.__offlineDecodedBgm?.get(t)??await e.decodeAudioData(s.get(t).slice(0));');
-  replace('BgmLoadFile:d,BgmSetVolume:', 'BgmLoadFile:d,BgmPreloadDecoded:async t=>{await d(t);const buffers=window.__offlineDecodedBgm??=new Map;if(!buffers.has(t))buffers.set(t,await e.decodeAudioData(s.get(t).slice(0)))},BgmSetVolume:');
+  replace('BgmLoadFile:d,BgmSetVolume:', 'BgmLoadFile:d,BgmPreloadDecoded:async t=>{await d(t);const buffers=window.__offlineDecodedBgm??=new Map;if(!buffers.has(t))buffers.set(t,await e.decodeAudioData(s.get(t).slice(0)))},BgmPreloadDynamic:async name=>{const cache=window.__offlineDecodedDynamic??=new Map;if(cache.has(name))return;const rcd=await(await fetch(`res/bgm/${name}.rcd${n}`)).arrayBuffer();const view=new DataView(rcd);let pos=14;const u8=()=>view.getUint8(pos++);const tc=u8();pos+=tc*5;const pc=u8();for(let i=0;i<pc;i++){const len=u8();pos+=len;}const bc=u8();const names=[];for(let i=0;i<bc;i++){const len=u8();let label="";for(let j=0;j<len;j++)label+=String.fromCharCode(u8());names.push(label)}const audioFiles=new Map,audioBuffers=new Map;for(let i=0;i<names.length;i++){const raw=await(await fetch(`res/bgm/${name}/${names[i]}.${t.extension}`)).arrayBuffer();audioFiles.set(i,raw);audioBuffers.set(i,await e.decodeAudioData(raw.slice(0)))}cache.set(name,{rcd,audioFiles,audioBuffers})},BgmSetVolume:');
+  // Dynamic Zenith Tower music support for offline Quick Play extras rendering.
+  replace(
+    'if(wa[t].type===va.DYNAMIC)return void async function(t,s){if(!0===rt.volume.disable)return;const i=await(await fetch(`res/bgm/${t}.rcd${n}`)).arrayBuffer(),a=function(t,n){',
+    'if(wa[t].type===va.DYNAMIC){const __buildDynamic=function(t,n){',
+  );
+  replace(
+    'coding:new Set,queue:[],primaryGain:i,sameLayerGains:a,dynLayerGains:r,dynLayersList:l,randomStates:p,nextGcTime:0,requiredBuffers:new Set}}(i,t),l=a.comp.parts[a.comp.entry];if(await H(a,l.buffer),await N(a,l.buffer),r!==s)return;a.primaryGain.connect(c),o=t,B=a,L.push(a)}(t,l);',
+    'coding:new Set,queue:[],primaryGain:i,sameLayerGains:a,dynLayerGains:r,dynLayersList:l,randomStates:p,nextGcTime:0,requiredBuffers:new Set}};const __cached=window.__offlineDecodedDynamic?.get(t);if(__cached){if(!0===rt.volume.disable)return;const a=__buildDynamic(__cached.rcd,t);for(const [k,v] of __cached.audioFiles)a.audioFiles.set(k,v);for(const [k,v] of __cached.audioBuffers)a.audioBuffers.set(k,v);if(r!==l)return;a.primaryGain.connect(c),o=t,B=a,L.push(a);return;}return void async function(t,s){if(!0===rt.volume.disable)return;const i=await(await fetch(`res/bgm/${t}.rcd${n}`)).arrayBuffer(),a=__buildDynamic(i,t),u=a.comp.parts[a.comp.entry];if(await H(a,u.buffer),await N(a,u.buffer),r!==s)return;a.primaryGain.connect(c),o=t,B=a,L.push(a)}(t,l);}',
+  );
+  replace(
+    'function R(t,n,s){if(t.state===n)return;const i=e.currentTime,o=t.node.gain.value,a=n?1:0,r=s*Math.abs(a-o);t.node.gain.cancelScheduledValues(i),t.node.gain.setValueAtTime(o,i),t.node.gain.linearRampToValueAtTime(a,i+r),t.state=n;t.disableAtTime=n?Number.MAX_SAFE_INTEGER:i+r}',
+    'function R(t,n,s){if(t.state===n)return;const i=e.currentTime,o=window.__quickplayExtras?(t._t1>t._t0?t._v0+(t._v1-t._v0)*Math.max(0,Math.min(1,(i-t._t0)/(t._t1-t._t0))):(t._v1??t.node.gain.value)):t.node.gain.value,a=n?1:0,r=s*Math.abs(a-o);t.node.gain.cancelScheduledValues(i),t.node.gain.setValueAtTime(o,i),t.node.gain.linearRampToValueAtTime(a,i+r),t._v0=o,t._t0=i,t._v1=a,t._t1=i+r,t.state=n;t.disableAtTime=n?Number.MAX_SAFE_INTEGER:i+r}',
+  );
+  replace(
+    'function D(e,t=0){e.src.stop(t);for(let n=0;n<e.sameLayers.length;n++)e.sameLayers[n].stop(t);for(let n=0;n<e.part.dynLayers.length;n++){const s=e.dynLayers.get(e.part.dynLayers[n]);null!=s&&s.stop(t)}}',
+    'function D(n,s=0){const when=window.__quickplayExtras?(s||e.currentTime):s;if(window.__quickplayExtras){if(when>=(n._stoppedAt??Infinity))return;n._stoppedAt=when;}n.src.stop(when);for(let i=0;i<n.sameLayers.length;i++)n.sameLayers[i].stop(when);for(let i=0;i<n.part.dynLayers.length;i++){const a=n.dynLayers.get(n.part.dynLayers[i]);null!=a&&a.stop(when)}}',
+  );
+  replace(
+    'if(r&&l){n.dynLayers.get(o).stop(),n.dynLayers.delete(o)}',
+    'if(r&&l){n.dynLayers.get(o).stop(window.__quickplayExtras?e.currentTime:0),n.dynLayers.delete(o)}',
+  );
+  replace(
+    'n.requiredBuffers.has(s)||n.audioBuffers.delete(s)',
+    'window.__quickplayExtras||n.requiredBuffers.has(s)||n.audioBuffers.delete(s)',
+  );
+  replace(
+    'Si.on("start",(function(){vt("replaytools").classList.remove("disabled"),Ia.BgmPlaySmoothly("shiroi-hyoutan");',
+    'Si.on("start",(function(){vt("replaytools").classList.remove("disabled"),window.__quickplayExtras||Ia.BgmPlaySmoothly("shiroi-hyoutan");',
+  );
+  replace(
+    'Ia.BgmPlaySmoothly(document.body.classList.contains("inpair")||document.body.classList.contains("matchmaking")?"touhoudaiensei":t||"shikiichi-made-mousukoshi")',
+    'window.__quickplayExtras?Ia.BgmFadeOut(.5):Ia.BgmPlaySmoothly(document.body.classList.contains("inpair")||document.body.classList.contains("matchmaking")?"touhoudaiensei":t||"shikiichi-made-mousukoshi")',
+  );
   replace('i||document.body.classList.contains("banstatus_restrict")||hr.connect()', 'void 0');
   const video=appearance?.video;
   if (video && Object.keys(video).length) {

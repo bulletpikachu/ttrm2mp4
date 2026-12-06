@@ -28,19 +28,20 @@ export async function readReplay(file, roundList) {
       throw Error('Expected a complete single-player replay');
     }
     if (!legacy && replay.version !== 0 && replay.version !== 1) throw Error('Unsupported single-player replay format version');
-    return {replay, singleplayer: true, rounds: [[{replay: game}]]};
+    const quickplay = Boolean(replay?.gamemode === 'zenith' || replay?.gamemode === 'zenithex' || game?.options?.zenith);
+    return {replay, singleplayer: true, quickplay, rounds: [[{replay: game}]]};
   }
   const rounds = replay?.replay?.rounds;
   if (!Array.isArray(rounds) || !rounds.length || rounds.some(round => !Array.isArray(round) || round.length !== 2 || round.some(player => !hasFrames(player?.replay)))) {
     throw Error('Expected complete two-player multiplayer replay data');
   }
-  if (roundList === undefined) return {replay, singleplayer: false, rounds};
+  if (roundList === undefined) return {replay, singleplayer: false, quickplay: false, rounds};
   const roundNumbers = validateRoundSelection(roundList.split(',').map(Number), rounds.length);
-  if (roundNumbers.length === rounds.length) return {replay, singleplayer: false, rounds};
+  if (roundNumbers.length === rounds.length) return {replay, singleplayer: false, quickplay: false, rounds};
 
   // Run the native match player on the chosen rounds in their original order.
   // Keep the original numbering for filenames and the video overlay.
   const chosen = roundNumbers.map(round => rounds[round - 1]);
   replay.replay.rounds = chosen;
-  return {replay, singleplayer: false, rounds: chosen, roundNumbers, sourceRoundCount: rounds.length};
+  return {replay, singleplayer: false, quickplay: false, rounds: chosen, roundNumbers, sourceRoundCount: rounds.length};
 }

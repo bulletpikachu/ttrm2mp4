@@ -9,22 +9,22 @@ import {readReplay,replayExtension,roundFrameCount} from '../src/offline/replay.
 export async function inspectReplay(file){
   if(typeof file!=='string'||!path.isAbsolute(file)||!replayExtension.test(file))throw Error('Choose a .ttr or .ttrm replay file');
   const info=await stat(file);if(!info.isFile()||info.size>100*1024*1024)throw Error('Replay must be a file smaller than 100 MB');
-  const {replay,rounds,singleplayer}=await readReplay(file);
+  const {replay,rounds,singleplayer,quickplay}=await readReplay(file);
   const leaderboard=singleplayer?null:replay.replay.leaderboard;
   const players=Array.isArray(leaderboard)&&leaderboard.length===2
     &&leaderboard.every(player=>typeof player?.id==='string'&&player.id&&typeof player.username==='string')
     &&leaderboard[0].id!==leaderboard[1].id
     ?leaderboard.map(({id,username})=>({id,username})):undefined;
-  return {id:randomUUID(),path:file,name:path.basename(file),players,singleplayer,rounds:rounds.length,duration:rounds.reduce((sum,round)=>sum+roundFrameCount(round),0)/60};
+  return {id:randomUUID(),path:file,name:path.basename(file),players,singleplayer,quickplay,rounds:rounds.length,duration:rounds.reduce((sum,round)=>sum+roundFrameCount(round),0)/60};
 }
 export function validateSettings(settings){
-  const {outputDirectory,clientDirectory,backend='auto',width=1920,height=1080,fps=60}=settings||{};
+  const {outputDirectory,clientDirectory,backend='auto',width=1920,height=1080,fps=60,quickplayExtras=false}=settings||{};
   if(typeof outputDirectory!=='string'||!path.isAbsolute(outputDirectory))throw Error('Choose an output folder');
   if(typeof clientDirectory!=='string'||!path.isAbsolute(clientDirectory))throw Error('Choose the prepared game-files folder');
   if(!['auto','portable','mac','windows-nvidia'].includes(backend))throw Error('Invalid rendering backend');
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width>3840||height>2160||width%2||height%2)throw Error('Invalid video dimensions');
   if(!Number.isInteger(fps)||fps<1||fps>60)throw Error('Frame rate must be 1–60');
-  return {outputDirectory,clientDirectory,backend,width,height,fps};
+  return {outputDirectory,clientDirectory,backend,width,height,fps,quickplayExtras:Boolean(quickplayExtras)};
 }
 async function outputPath(directory,input,roundsFolder=true){
   const stem=path.basename(input).replace(replayExtension,'');
@@ -61,6 +61,7 @@ export class RenderJobs extends EventEmitter{
         send({type:'started',fileId:item.id,output});
         const args=[file.path,output,'--client',settings.clientDirectory,'--backend',settings.backend,'--width',String(settings.width),'--height',String(settings.height),'--fps',String(settings.fps)];
         if(item.selectedRounds)args.push('--rounds',item.selectedRounds.join(','));
+        if(settings.quickplayExtras&&file.quickplay)args.push('--quickplay-extras');
         if(appearance)args.push('--appearance',appearance);
         await new Promise((resolve,reject)=>{
           const child=this.spawnWorker(this.executable,[path.join(this.root,'desktop/worker.cjs'),...args],{

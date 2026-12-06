@@ -11,6 +11,6 @@ window.__drawNativeGame = () => {
       const left=child.x<innerWidth/2;
       if((side==='left'?!left:left)&&child.visible){changed.push(child);child.visible=false;}
     }
-    app.renderer.render(app.stage);
+    app.renderer.render(app.stage,{clear:true});
   }finally{for(const child of changed)child.visible=true}
 };

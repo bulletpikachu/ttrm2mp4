@@ -137,7 +137,7 @@ if(process.env.REPLAY_ENGINE_ENTRY){
       replay.selectedRounds=selection.length===replay.rounds?undefined:selection;
       sendQueue();
     },true);
-    handle('render:initial',async()=>{const settings={outputDirectory:app.getPath('videos'),clientDirectory:initialClient,backend:'auto',width:1920,height:1080,fps:60,...preferences()};return {settings,platform:process.platform,clientReady:await clientReady(settings.clientDirectory),appearance:summarizeAppearance(await storedAppearance(appearancePath))};});
+    handle('render:initial',async()=>{const settings={outputDirectory:app.getPath('videos'),clientDirectory:initialClient,backend:'auto',width:1920,height:1080,fps:60,quickplayExtras:false,...preferences()};return {settings,platform:process.platform,clientReady:await clientReady(settings.clientDirectory),appearance:summarizeAppearance(await storedAppearance(appearancePath))};});
     handle('render:add',async paths=>{
       if(!Array.isArray(paths)||paths.length>100)throw Error('Choose up to 100 replay files');
       const added=[];

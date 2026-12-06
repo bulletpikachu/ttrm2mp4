@@ -24,7 +24,7 @@ try{
   const quickplayInput=path.join(temp,'quickplay.ttr');
   await writeFile(quickplayInput,JSON.stringify({version:1,gamemode:'zenith',users:[{username:'climber'}],replay:{frames:24765,events:[],options:{zenith:true,zenith_mods:[]}}}));
   const quickplay=await inspectReplay(quickplayInput);
-  assert.equal(quickplay.rounds,1);assert.equal(quickplay.singleplayer,true);assert.equal(quickplay.players,undefined);assert.equal(quickplay.duration,24765/60);
+  assert.equal(quickplay.rounds,1);assert.equal(quickplay.singleplayer,true);assert.equal(quickplay.quickplay,true);assert.equal(quickplay.players,undefined);assert.equal(quickplay.duration,24765/60);
   await assert.rejects(inspectReplay(path.join(temp,'missing.txt')),/\.ttr or \.ttrm/);
   const settings={clientDirectory:client,outputDirectory:output,backend:'auto',width:1920,height:1080,fps:60};
   assert.throws(()=>validateSettings({...settings,width:1919}),/dimensions/);
@@ -40,7 +40,7 @@ try{
     return spawn(process.execPath,['-e',`require('node:fs').writeFileSync(process.argv[1],'new export');process.send({type:'render-event',event:{type:'progress',seconds:1}});process.disconnect();`,args[2]],options);
   }});
   const appearance=path.join(temp,'imported appearance.json');
-  jobs.on('event',event=>events.push(event));jobs.start([{...file,selectedRounds:[1,3]},{...file,selectedRounds:[2]},solo],{...settings,duration:2},appearance);
+  jobs.on('event',event=>events.push(event));jobs.start([{...file,selectedRounds:[1,3]},{...file,selectedRounds:[2]},solo,quickplay],{...settings,quickplayExtras:true,duration:2},appearance);
   assert.throws(()=>jobs.start([file],settings),/already running/);
   await jobs.active.done;
   assert.equal(launches[0][launches[0].indexOf('--backend')+1],'auto');
@@ -48,10 +48,13 @@ try{
   assert.equal(launches[0][launches[0].indexOf('--rounds')+1],'1,3');
   assert.equal(launches[1][launches[1].indexOf('--rounds')+1],'2');
   assert(!launches[2].includes('--rounds'));
+  assert(!launches[0].includes('--quickplay-extras'));
+  assert(!launches[2].includes('--quickplay-extras'));
+  assert(launches[3].includes('--quickplay-extras'),'Quick Play extras only forwards for Quick Play replays');
   assert.deepEqual(launches[0].slice(-2),['--appearance',appearance]);
   assert.equal(await readFile(path.join(output,'sample.mp4'),'utf8'),'existing export');
   assert.equal(await readFile(oldReport,'utf8'),'existing report');
-  assert.deepEqual(events.filter(e=>e.type==='finished').map(e=>e.output),[path.join(output,'sample-3.mp4'),path.join(output,'sample-2.mp4'),path.join(output,'sprint.mp4')]);
+  assert.deepEqual(events.filter(e=>e.type==='finished').map(e=>e.output),[path.join(output,'sample-3.mp4'),path.join(output,'sample-2.mp4'),path.join(output,'sprint.mp4'),path.join(output,'quickplay.mp4')]);
   assert(events.some(e=>e.type==='progress'));assert(events.some(e=>e.type==='done'));assert.equal(jobs.active,null);
   const failed=new RenderJobs({root:temp,executable:process.execPath,userData:temp,spawnWorker:(_exe,_args,options)=>spawn(process.execPath,['-e',"console.error('Encoder unavailable');process.exit(2)"],options)});
   const failures=[];failed.on('event',event=>failures.push(event));failed.start([file],settings);await failed.active.done;

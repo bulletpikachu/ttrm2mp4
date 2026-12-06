@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import {readAppearance} from './offline/appearance.mjs';
 import { attachLocalClient, importReplay } from './offline/client.mjs';
+import {ensureQuickPlayExtras} from './offline/prepare-zenith.mjs';
 import {readReplay,replayExtension,roundFrameCount} from './offline/replay.mjs';
 import {createContinuousAudio} from './offline/continuous-audio.mjs';
 import {createContinuousMux} from './offline/continuous-mux.mjs';
@@ -41,6 +42,7 @@ First run: npm run prepare-client -- example.ttrm (downloads client/assets once)
   --round N       Export one round, 1-based (default entire match)
   --rounds LIST   Export selected multiplayer rounds, e.g. 1,3,5
   --export-rounds Save completed rounds with continuous match audio
+  --quickplay-extras Render Quick Play replays with live tower, HUD, and dynamic music
   --duration N    Export a short preview, including countdown
   --client PATH   Local client directory (default ./client)
   --chrome PATH   Chrome executable (default installed Google Chrome)
@@ -88,6 +90,7 @@ async function main() {
     'windows-encoder':{type:'boolean'},
     'quality-interval':{type:'string',default:'2'},
     'quality-inputs-only':{type:'boolean'},
+    'quickplay-extras':{type:'boolean'},
     'render-side':{type:'string'},
     'pbo-encoder':{type:'boolean'},
     'native-encoder': {type:'boolean'}, 'native-webgl': {type:'boolean'}, 'surface-stream': {type:'boolean'}, 'surface-reference': {type:'string'}, 'quality-samples': {type:'string'}, 'surface-encoder': {type:'string'}, 'export-rounds': {type:'boolean'}, 'raw-format': {type:'string',default:'rgba'}, 'raw-encoder': {type:'boolean'}, engine: { type:'string', default:'chrome' }, 'encoder-rate': { type: 'string' }, latency: { type: 'string', default: 'quality' }, encoder: { type: 'string', default: 'auto' }, queue: { type: 'string', default: '8' }, profile: { type: 'string' }, software: { type: 'boolean' }, overwrite: { type: 'boolean' }, help: { type: 'boolean' },
@@ -139,7 +142,9 @@ async function main() {
   const input = path.resolve(positionals[0]);
   if (options.round !== undefined && options.rounds !== undefined) throw Error('Use either --round or --rounds');
   const replayInput = await readReplay(input, options.rounds);
-  const {replay,rounds,singleplayer,roundNumbers,sourceRoundCount=rounds.length} = replayInput;
+  const {replay,rounds,singleplayer,quickplay,roundNumbers,sourceRoundCount=rounds.length} = replayInput;
+  const quickplayExtras = !!options['quickplay-extras'];
+  if (quickplayExtras && !quickplay) throw Error('--quickplay-extras requires a Quick Play (.ttr) replay');
   const leftPlayer=process.env.REPLAY_LEFT_PLAYER;
   if(leftPlayer&&!singleplayer){
     const leaderboard=replay.replay.leaderboard;
@@ -187,6 +192,25 @@ async function main() {
   const directory = path.resolve(options.client);
   try { await access(path.join(directory, 'manifest.json')); }
   catch { throw Error('Local client is missing. Run npm run prepare-client -- example.ttrm once while online.'); }
+  const appearance=await readAppearance(options.appearance);
+  const extrasAbort=new AbortController();
+  const stopExtras=()=>extrasAbort.abort();
+  if(quickplayExtras){
+    process.once('SIGINT',stopExtras);process.once('SIGTERM',stopExtras);
+    try{
+      const extrasResult=await ensureQuickPlayExtras({
+        directory,width,
+        graphics:appearance?.video?.graphics??'high',
+        nozenithanim:!!appearance?.video?.nozenithanim,
+        signal:extrasAbort.signal,
+        onProgress:event=>{
+          emitRenderEvent('stage',{stage:event.stage,progress:event.progress,files:event.files,bytes:event.bytes});
+          console.log(event.stage);
+        },
+      });
+      if(extrasResult.downloaded>0)console.log(`Cached ${extrasResult.downloaded} Quick Play extras files (${(extrasResult.bytes/1024/1024).toFixed(1)} MB).`);
+    }finally{process.removeListener('SIGINT',stopExtras);process.removeListener('SIGTERM',stopExtras);}
+  }
   await mkdir(path.dirname(output), { recursive: true });
   // Keep growing raw video/PCM out of cloud-synced destination folders.
   // Completed outputs are published atomically, including across volumes.
@@ -218,9 +242,8 @@ async function main() {
     const context = electronApp ? electronApp.context() : await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'America/Los_Angeles' });
     const audioOnlyParticles=windowsEncoder&&selectedRounds?.length===0&&process.env.REPLAY_WINDOWS_AUDIO_PARTICLES==='1';
     const nativeClient=windowsEncoder&&process.env.REPLAY_WINDOWS_NATIVE_CLIENT==='1';
-    const appearance=await readAppearance(options.appearance);
     const cache = await attachLocalClient(context, directory,{audioOnlyParticles,appearance,appearanceFile:options.appearance&&path.resolve(options.appearance)},nativeClient?electronApp:null);
-    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
+    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__quickplayExtras=${quickplayExtras};window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
     if(deterministic)await context.addInitScript({path:path.join(here,'offline/deterministic.js')});
     if(process.env.REPLAY_GL_BATCH==='1'){
       if(!options['native-encoder']&&!windowsEncoder)throw Error('REPLAY_GL_BATCH requires a native encoder');
@@ -246,7 +269,7 @@ async function main() {
     if(!await page.evaluate(()=>!!window.__native))await page.evaluate(()=>document.getElementById('entry_button').click());
     if(process.env.REPLAY_EARLY_MUSIC==='1'){
       await Promise.race([page.waitForFunction(()=>window.__native&&window.opusResult),startupFailure]);
-      await page.evaluate(()=>{window.__offlineEarlyMusic=__native.audio.BgmPreloadDecoded('shiroi-hyoutan');window.__offlineEarlyMusic.catch(()=>{});});
+      await page.evaluate(extras=>{window.__offlineEarlyMusic=extras?__native.audio.BgmPreloadDynamic('zenith'):__native.audio.BgmPreloadDecoded('shiroi-hyoutan');window.__offlineEarlyMusic.catch(()=>{});},quickplayExtras);
     }
     await Promise.race([page.waitForFunction(() => window.__native && document.getElementById('preload')?.classList.contains('ready')),startupFailure]);
     await page.evaluate(() => document.fonts.ready);
@@ -263,13 +286,14 @@ async function main() {
     });
     const startSelector = await Promise.race([importReplay(page,replayInput),startupFailure]);
     mark('replayImported');
-    await page.evaluate(async()=>{
+    await page.evaluate(async extras=>{
       // Decode music before advancing virtual time. File prefetch alone leaves
       // native decode completion and normalization gain dependent on CPU speed.
       if(window.__offlineEarlyMusic)await window.__offlineEarlyMusic;
+      else if(extras)await __native.audio.BgmPreloadDynamic('zenith');
       else await __native.audio.BgmPreloadDecoded('shiroi-hyoutan');
       while(window.__offlineBgmJobs?.size)await Promise.all([...window.__offlineBgmJobs]);
-    });
+    },quickplayExtras);
     mark('musicDecoded');
     if(process.env.REPLAY_WAIT_TEXTURES==='1'){
       await page.evaluate(async()=>{
@@ -278,7 +302,7 @@ async function main() {
       });
       mark('texturesDecoded');
     }
-    await page.evaluate(async({ round,deterministic,singleplayer,startSelector }) => {
+    await page.evaluate(async({ round,deterministic,singleplayer,startSelector,quickplayExtras,quickplayExpert }) => {
       window.__native.audio.BgmKill();
       window.__offlineSfx.length = 0;
       window.__timeline.freeze({deterministic});
@@ -290,16 +314,64 @@ async function main() {
         if(typeof process!=='undefined'&&process.env.REPLAY_WAIT_TEXTURES==='1'){
           // Seed the export from a completed menu draw. A texture can be ready
           // before the real-time ticker has drawn it into the old MSAA buffer.
-          __replayRandom.drawFrame(-1,()=>__native.app.renderer.render(__native.app.stage));
+          __replayRandom.drawFrame(-1,()=>__native.app.renderer.render(__native.app.stage,{clear:true}));
           window.__nativeWebGLContext?.(__native.app.view)?.finish();
         }
         __timeline.restartOrigin();__offlineSfx.length=0;
       }
       document.querySelectorAll(startSelector)[(round || 1) - 1].click();
       if (!singleplayer) document.getElementById(round ? 'replaytools_button_end' : 'replaytools_button_nextround').click();
-    }, { round,deterministic,singleplayer,startSelector });
+      if (quickplayExtras) {
+        const solo = __native.soloReplay;
+        solo.setSynced(true);
+        if (!__native.zenithStats.speedrun) __native.zenithStats.speedrun = { splits: { pb: Array(9).fill(0), gold: Array(9).fill(0) } };
+        const { La, Sa, Ta, za } = __native.zenithAudioParams;
+        const presentation = new __native.Zenith({ active: [solo], inactive: [], primary: solo }, { games: { self: solo } });
+        document.getElementById('zenithmenu')?.classList.add('hidden', 'thidden');
+        __native.hideMenus();
+        if (presentation._menusBG) { presentation._menusBG.visible = false; presentation._menusBG.alpha = 0; }
+        if (presentation._rulerMarkerPb) presentation._rulerMarkerPb.visible = false;
+        presentation._ourPos = 0; presentation._ourPosCurrent = 0; presentation._ourPosPrev = 0;
+        if (presentation._panelSoil?.root) presentation._panelSoil.root.y = 0;
+        if (presentation._panelSoil?.loader) presentation._panelSoil.loader.alpha = 0;
+        const opts = solo.state?.setoptions || {};
+        const isExpert = !!(opts.zenith_expert || quickplayExpert);
+        const isReverse = !!opts.zenith_mods?.[0]?.includes('_reversed');
+        __native.audio.BgmDynSetParam(Sa.IS_EXPERT, Ta(isExpert));
+        __native.audio.BgmDynSetParam(Sa.IS_REVERSE, Ta(isReverse));
+        __native.audio.BgmDynSetParam(Sa.STATE, La.PLAYING);
+        __native.audio.BgmDynSetParam(Sa.HEIGHT, 0);
+        __native.audio.BgmDynSetParam(Sa.IS_SPEEDRUN, za.FALSE);
+        window.__zenithPresentation = presentation;
+        let lastMinimalBg = '/res/bg/zenith/1fa.jpg';
+        window.__waitZenithExtras = async () => {
+          const soil = presentation._panelSoil?.root;
+          if (soil) {
+            if (soil._hasUnloadedTextures) {
+              const pending = [];
+              for (const [key, value] of soil._els) {
+                if (key.startsWith('t') && value?.baseTexture?.resource?.source instanceof HTMLImageElement && !value.baseTexture.valid) {
+                  pending.push(value.baseTexture.resource.load());
+                }
+              }
+              if (pending.length) await Promise.allSettled(pending);
+            }
+            if (presentation._panelSoil.loader) presentation._panelSoil.loader.alpha = 0;
+          } else {
+            const nextBg = __native.zenithEngine.GetApplicableBg(solo.getZenithAltitude());
+            if (nextBg && nextBg !== lastMinimalBg) {
+              lastMinimalBg = nextBg;
+              __native.background.setBackground(nextBg, true);
+              const tex = __native.pixi.utils.BaseTextureCache[nextBg];
+              if (tex?.resource?.source instanceof HTMLImageElement && !tex.valid) await tex.resource.load().catch(() => {});
+            }
+          }
+        };
+      }
+    }, { round,deterministic,singleplayer,startSelector,quickplayExtras,quickplayExpert:replay?.gamemode==='zenithex' });
     const textureFailures = await page.evaluate(async () => {
       await document.fonts.ready;
+      await window.__waitZenithExtras?.();
       const textures = Object.values(__native.pixi.utils.BaseTextureCache).filter(texture => texture.resource?.source instanceof HTMLImageElement);
       const results = await Promise.allSettled(textures.map(texture => texture.resource.load()));
       return results.filter(entry => entry.status === 'rejected').length;
@@ -399,7 +471,7 @@ async function main() {
     const exportStart = performance.now();
     mark('exportStarted');
     if(options['native-webgl'])await page.evaluate(()=>{window.__exportCPUStart=process.cpuUsage()});
-    const result = await page.evaluate(options => __exportMovie(options), { fps, width, height, limitSeconds, maxSeconds, roundCount: sourceRoundCount, roundNumbers, singleplayer, queue, encoderMode: options.encoder, latencyMode: options.latency, encoderRate, selectedRounds, deterministic,qualityInterval,videoOnlyWorker,frameWindow,stopAfterSelected:windowsEncoder&&process.env.REPLAY_WORKER_PREFIX==='1',roundFrameLimits });
+    const result = await page.evaluate(options => __exportMovie(options), { fps, width, height, limitSeconds, maxSeconds, roundCount: sourceRoundCount, roundNumbers, singleplayer, quickplayExtras, queue, encoderMode: options.encoder, latencyMode: options.latency, encoderRate, selectedRounds, deterministic,qualityInterval,videoOnlyWorker,frameWindow,stopAfterSelected:windowsEncoder&&process.env.REPLAY_WORKER_PREFIX==='1',roundFrameLimits });
     result.graphicsPreset=await page.evaluate(()=>window.__native.settings.video.graphics);
     if (appearance) {
       result.appearance={

@@ -1,4 +1,4 @@
-window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSeconds, roundCount, roundNumbers, singleplayer = false, queue = 8, encoderMode = "hardware", latencyMode = "quality", encoderRate = null, selectedRounds = null, deterministic = false,qualityInterval=2,roundFrameLimits=[],stopAfterSelected=false,videoOnlyWorker=false,frameWindow=null }) {
+window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSeconds, roundCount, roundNumbers, singleplayer = false, quickplayExtras = false, queue = 8, encoderMode = "hardware", latencyMode = "quality", encoderRate = null, selectedRounds = null, deterministic = false,qualityInterval=2,roundFrameLimits=[],stopAfterSelected=false,videoOnlyWorker=false,frameWindow=null }) {
   const native = window.__native;
   const soloGames = singleplayer ? [native.soloReplay] : null;
   const microtaskQueue=typeof process!=='undefined'&&process.env.REPLAY_MICROTASK_QUEUE==='1';
@@ -161,24 +161,27 @@ window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSe
       activeRound=id;roundStart=count;await window.__beginRound({round:id,startFrame:count});window.__beginDirectRound?.();const begin=rawEncoder?.beginRound?.();if(begin?.then)await begin;
     }
     if(shouldRender||warmPrevious){
+    if(quickplayExtras&&window.__waitZenithExtras)await window.__waitZenithExtras();
     if(shouldRender&&rawEncoder?.beforeFrame)await rawEncoder.beforeFrame();
     // Render and copy in this same JS task before WebGL clears its drawing buffer.
-    const render=()=>window.__drawNativeGame?window.__drawNativeGame():native.app.renderer.render(native.app.stage);
+    const render=()=>window.__drawNativeGame?window.__drawNativeGame():native.app.renderer.render(native.app.stage,{clear:true});
     if(window.__replayRandom)window.__replayRandom.drawFrame(count,render);
     else render();
     if(!shouldRender){let record=warmups.get(id);if(!record){record={round:id,firstFrame:count,lastFrame:count,frames:0};warmups.set(id,record)}record.lastFrame=count;record.frames++;timings.warmDraw+=wallNow()-measuredAt;}
     }
     if(shouldRender){
-    const label = singleplayer ? spans.filter(Boolean).join(' · ') : `${spans[0] || ''} VS ${spans[1] || ''}${sourceRound ? ` · ROUND ${sourceRound} / ${roundCount}` : ''}`;
+    const label = quickplayExtras ? '' : singleplayer ? spans.filter(Boolean).join(' · ') : `${spans[0] || ''} VS ${spans[1] || ''}${sourceRound ? ` · ROUND ${sourceRound} / ${roundCount}` : ''}`;
     if(rawEncoder?.compose)rawEncoder.compose({native,label,font});
     else {
     draw.drawImage(native.app.view, 0, 0, width, height);
     if (native.foreground?.view.width === width) draw.drawImage(native.foreground.view, 0, 0, width, height);
+    if (label) {
     draw.fillStyle = '#080808dd';draw.fillRect(0, 0, width, height * .065);
     draw.fillStyle = '#ff8a00';draw.font = `bold ${Math.round(height * .035)}px ${font}`;
     draw.fillText('REPLAY', width * .02, height * .045);
     draw.fillStyle = 'white';draw.font = `${Math.round(height * .027)}px ${font}`;
     draw.fillText(label, width * .15, height * .043);
+    }
     }
     timings.draw += wallNow()-measuredAt;measuredAt=wallNow();
     if(window.__qualitySample && count%Math.max(1,Math.round(fps*qualityInterval))===0){
