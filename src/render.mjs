@@ -243,7 +243,7 @@ async function main() {
     const audioOnlyParticles=windowsEncoder&&selectedRounds?.length===0&&process.env.REPLAY_WINDOWS_AUDIO_PARTICLES==='1';
     const nativeClient=windowsEncoder&&process.env.REPLAY_WINDOWS_NATIVE_CLIENT==='1';
     const cache = await attachLocalClient(context, directory,{audioOnlyParticles,appearance,appearanceFile:options.appearance&&path.resolve(options.appearance)},nativeClient?electronApp:null);
-    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__quickplayExtras=${quickplayExtras};window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
+    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__quickplayExtras=${quickplayExtras};window.__replaySeed=${replayInput.seed};window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
     if(deterministic)await context.addInitScript({path:path.join(here,'offline/deterministic.js')});
     if(process.env.REPLAY_GL_BATCH==='1'){
       if(!options['native-encoder']&&!windowsEncoder)throw Error('REPLAY_GL_BATCH requires a native encoder');
