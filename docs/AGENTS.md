@@ -2,7 +2,7 @@
 
 ## Current guidance
 
-- Use [README.md](README.md) for the desktop and CLI quickstarts. Add `--report` to CLI exports that feed the verification scripts.
+- Use [README.md](../README.md) for the desktop and CLI quickstarts. Add `--report` to CLI exports that feed the verification scripts.
 - Preserve the original game engine, Pixi renderer, shaders, controlled clock and offline asset handling. When changing the exporter, verify decoded frame identity across the master and round clips, exact round PCM ranges, and continuous audio/video timing. Keep the existing image-quality gate for native performance work.
 - The verified Apple Silicon result is 10.41× for the supplied replay. See [the Mac benchmark and setup](#current-verified-command-and-artifacts).
 - The verified Windows NVIDIA result is 7.18× for the tested match using D3D11/NVENC with three drawing workers and a continuous audio worker. Windows speed work is paused. Resume it only when explicitly requested. See [the Windows handoff](#paused-handoff).
@@ -19,27 +19,12 @@
 
 ## Native renderer setup
 
-Use the full dependencies (`npm ci`) and prepare the local client before building either native backend. Apple Silicon needs Xcode Command Line Tools and the native development dependencies. Windows x64 needs a working NVIDIA NVENC GPU, Visual Studio C++ Build Tools and the Windows SDK.
+User-facing prerequisites, build commands, renderer selection flags, and Windows build overrides live in [native-setup.md](native-setup.md).
 
-```sh
-npm ci
-npm run prepare-client -- example.ttrm
-# Apple Silicon macOS
-npm run prepare-fast -- example.ttrm
-# Windows x64 with NVIDIA NVENC
-npm run prepare-windows-fast -- example.ttrm
-```
-
-- Use `npm run render -- example.ttrm output.mp4` for automatic selection or call `render-fast` (Mac) or `render-windows-fast` (Windows) directly. Preparation builds native modules and warms the cache with exact decoded browser audio samples. Each export renders its video from the replay.
-- Windows source builds locate Visual Studio through `vswhere` under Program Files and discover the SDK through the environment or registry. Nonstandard installations can set `REPLAY_VSWHERE`, `REPLAY_MSVC_ROOT`, `REPLAY_WINDOWS_SDK`, `REPLAY_WINDOWS_SDK_VERSION` or `REPLAY_DELAY_LOAD_HOOK`.
-- Keep the replay, cached client and dependencies fully downloaded. Use a local output destination outside cloud synchronization for comparable performance. Working media files use system scratch space. Git excludes the downloaded game files, replay inputs, compiled native modules, installers and generated exports. The official TETR.IO DMG is a wrapper for the online game. Prepare the pinned client separately for offline rendering. Client patches must fail if expected source code changes.
-
-## Renderer selection and diagnostics
-
-- Automatic runs a temporary 0.1-second native export at the requested size and frame rate with the requested appearance. Windows also probes concurrent NVENC sessions and Media Foundation AAC. It can retry with fewer workers when the count was chosen automatically. Failed startup checks fall back to Chrome in the CLI and to bundled Electron in the desktop app. Explicit native requests fail if startup fails. A failure during the full export stops it and leaves completed rounds in place.
-- At 1080p, Windows native uses one to three drawing workers plus a continuous audio worker, reserving 2 GiB and budgeting 2 GiB per drawing worker. Mac uses one drawing worker and one to sixteen x264 threads by default. Portable CPU encoding defaults to one to eight threads. Use `--jobs N` for Windows native and `--threads N` for Mac and portable CPU encoding. `REPLAY_X264_THREADS` can also override the Mac thread count.
-- Windows `--duration` and `--round` requests use the portable backend under automatic selection. The `--rounds` list supports native Windows exports. Explicit browser and encoder options use the portable path. Use `--backend portable` to select it through the automatic launcher or `render-portable` to bypass launcher probing. Direct `render-portable` needs `--export-rounds` to save individual clips.
-- Portable encoding tests browser H.264 configurations with actual frames before trying CPU x264 through bundled FFmpeg. `--encoder hardware` requires working browser hardware encoding. `--encoder ffmpeg` forces the CPU path. `--software` controls WebGL separately. Pass `--chrome PATH` to both preparation and rendering if Chrome is installed in a nonstandard location.
+Agent notes:
+- Git excludes the downloaded game files, replay inputs, compiled native modules, installers and generated exports.
+- Client patches must fail if expected source code changes.
+- A failure during a full native export stops it and leaves completed rounds in place.
 
 ## Validation
 

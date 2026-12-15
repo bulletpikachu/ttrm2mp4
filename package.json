@@ -1,6 +1,7 @@
 {
   "name": "replay-render",
   "version": "1.0.0",
+  "license": "MIT",
   "description": "Render .ttr and .ttrm replays to MP4 using TETR.IO\u2019s native WebGL player",
   "scripts": {
     "render": "node src/render-auto.mjs",
