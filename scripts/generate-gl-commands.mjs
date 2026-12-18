@@ -21,7 +21,7 @@ for(const [opcode,command]of commands.entries()){
   const functionName='gl'+command.name[0].toUpperCase()+command.name.slice(1);
   if(command.name==='bindBuffer')lines.push('if(orphanBuffers&&bufferContext&&v[0]==GL_ARRAY_BUFFER)bufferContext->arrayBuffer=(GLuint)v[1];');
   if(command.name==='bufferData')lines.push('if(orphanBuffers&&!shadowOrphan&&bufferContext&&v[0]==GL_ARRAY_BUFFER&&bufferContext->arrayBuffer&&(v[3]==GL_STATIC_DRAW||v[3]==GL_DYNAMIC_DRAW||v[3]==GL_STREAM_DRAW))bufferContext->storage[bufferContext->arrayBuffer]={(GLsizeiptr)v[1],(GLenum)v[3],{}};');
-  lines.push(`static auto function=${command.name==='bufferSubData'?'orphanBuffers?&OrphanBufferSubData:':command.name==='bufferData'?'shadowOrphan?&OrphanBufferData:':''}Proc<decltype(&${functionName})>("${functionName}");if(!function)return false;`);
+  lines.push(`static auto function=${command.name==='bufferSubData'?'orphanBuffers?&OrphanBufferSubData:':command.name==='bufferData'?'shadowOrphan?&OrphanBufferData:':''}Proc<${command.proc||`decltype(&${functionName})`}>("${functionName}");if(!function)return false;`);
   lines.push(`if(profileCommands){auto&p=commandProfiles[${opcode}];const auto index=p.calls++;if((index&63)==0){const auto t=std::chrono::steady_clock::now();function(${args.join(',')});const auto ns=std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-t).count();if(index==0)p.firstNs=ns;else{p.nanos+=ns;p.samples++;}return true;}}function(${args.join(',')});return true;}`);
 }
 lines.push('default:return false;}}');

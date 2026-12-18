@@ -8,7 +8,8 @@ import {hostResources,resourceDefaults,positiveInteger,extractOptions,optionValu
 import {terminateWindowsProcessTree} from './offline/windows-process-tree.mjs';
 import {readAppearance} from './offline/appearance.mjs';
 import {ensureQuickPlayExtras} from './offline/prepare-zenith.mjs';
-import {readReplay,replayExtension} from './offline/replay.mjs';
+import {ensureLiveVersusExtras} from './offline/prepare-versus.mjs';
+import {buildLiveVersusMeta,readReplay,replayExtension} from './offline/replay.mjs';
 
 import {resourceRoot,defaultClientDirectory,emitRenderEvent,forwardRenderEvents,portableEnvironment} from './offline/runtime.mjs';
 const root=resourceRoot;
@@ -46,6 +47,7 @@ Automatically select a prepared native backend, or the portable Chrome renderer.
   --width N --height N --fps N --client PATH --overwrite
   --rounds LIST   Export selected multiplayer rounds, e.g. 1,3,5
   --quickplay-extras Render Quick Play replays with live tower, HUD, and dynamic music
+  --live-versus   Render versus replays with live layout, countdown, scoreboard HUD, and round transitions
   --report        Write a JSON diagnostic report beside the MP4
   --duration N / --round N use the portable path on Windows.
 Native startup is checked with a temporary short export before selecting it.
@@ -73,9 +75,28 @@ Use npm run render-portable -- --help for all portable renderer options.`);
   }
   if(positionals.length<1||positionals.length>2)throw Error('Provide a .ttr or .ttrm replay and an optional output.mp4. Use --help for usage.');
   // Validate the input before probing, so input errors never look like GPU failures.
-  const {quickplay,roundNumbers}=await readReplay(positionals[0],roundList);
+  const {replay,seed,singleplayer,quickplay,rounds,sourceRounds=rounds,roundNumbers}=await readReplay(positionals[0],roundList);
   const quickplayExtras=args.includes('--quickplay-extras');
+  const liveVersus=args.includes('--live-versus');
   if(quickplayExtras&&!quickplay)throw Error('--quickplay-extras requires a Quick Play (.ttr) replay');
+  if(liveVersus&&singleplayer)throw Error('--live-versus requires a multiplayer (.ttrm) replay');
+  if(liveVersus){
+    const clientDirectory=optionValue(args,'client',defaultClientDirectory);
+    const liveMeta=buildLiveVersusMeta(replay,sourceRounds,roundNumbers);
+    const abort=new AbortController();
+    const stopDownload=()=>abort.abort();
+    process.once('SIGINT',stopDownload);process.once('SIGTERM',stopDownload);
+    try{
+      const versusExtras=await ensureLiveVersusExtras({
+        directory:clientDirectory,seed,isLeague:liveMeta.isLeague,signal:abort.signal,
+        onProgress:event=>{
+          emitRenderEvent('stage',{stage:event.stage,progress:event.progress,files:event.files,bytes:event.bytes});
+          console.log(event.stage);
+        },
+      });
+      if(versusExtras.downloaded>0)console.log(`Cached ${versusExtras.downloaded} live versus asset(s) (${(versusExtras.bytes/1024/1024).toFixed(1)} MB).`);
+    }finally{process.removeListener('SIGINT',stopDownload);process.removeListener('SIGTERM',stopDownload);}
+  }
   if(quickplayExtras){
     const clientDirectory=optionValue(args,'client',defaultClientDirectory);
     const appearanceProfile=await readAppearance(appearance);
@@ -107,7 +128,7 @@ Use npm run render-portable -- --help for all portable renderer options.`);
     const temporary=await mkdtemp(path.join(tmpdir(),'replay-backend-check-'));
     try{
       const dimensions=['--width',String(width),'--height',String(height),'--fps',optionValue(args,'fps','60'),'--client',optionValue(args,'client',defaultClientDirectory)];
-      const preview=[path.resolve(positionals[0]),path.join(temporary,'check.mp4'),...dimensions,...(appearance?['--appearance',appearance]:[]),...(roundNumbers?['--rounds',roundNumbers.join(',')]:[]),...(quickplayExtras?['--quickplay-extras']:[]),'--duration','0.1'];
+      const preview=[path.resolve(positionals[0]),path.join(temporary,'check.mp4'),...dimensions,...(appearance?['--appearance',appearance]:[]),...(roundNumbers?['--rounds',roundNumbers.join(',')]:[]),...(quickplayExtras?['--quickplay-extras']:[]),...(liveVersus?['--live-versus']:[]),'--duration','0.1'];
       if(backend==='mac')await run('src/render-fast.mjs',[...preview,'--threads',String(nativeThreads)],{probe:true});
       else{
         if(roundNumbers)jobs=Math.min(jobs,roundNumbers.length);

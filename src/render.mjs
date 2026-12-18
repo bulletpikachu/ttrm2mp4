@@ -13,7 +13,8 @@ import { parseArgs } from 'node:util';
 import {readAppearance} from './offline/appearance.mjs';
 import { attachLocalClient, importReplay } from './offline/client.mjs';
 import {ensureQuickPlayExtras} from './offline/prepare-zenith.mjs';
-import {readReplay,replayExtension,roundFrameCount} from './offline/replay.mjs';
+import {ensureLiveVersusExtras} from './offline/prepare-versus.mjs';
+import {buildLiveVersusMeta,readReplay,replayExtension,roundFrameCount} from './offline/replay.mjs';
 import {createContinuousAudio} from './offline/continuous-audio.mjs';
 import {createContinuousMux} from './offline/continuous-mux.mjs';
 import {createFFmpegVideo} from './offline/ffmpeg-video.mjs';
@@ -43,6 +44,7 @@ First run: npm run prepare-client -- example.ttrm (downloads client/assets once)
   --rounds LIST   Export selected multiplayer rounds, e.g. 1,3,5
   --export-rounds Save completed rounds with continuous match audio
   --quickplay-extras Render Quick Play replays with live tower, HUD, and dynamic music
+  --live-versus   Render versus replays with live layout, countdown, scoreboard HUD, and round transitions
   --duration N    Export a short preview, including countdown
   --client PATH   Local client directory (default ./client)
   --chrome PATH   Chrome executable (default installed Google Chrome)
@@ -91,6 +93,7 @@ async function main() {
     'quality-interval':{type:'string',default:'2'},
     'quality-inputs-only':{type:'boolean'},
     'quickplay-extras':{type:'boolean'},
+    'live-versus':{type:'boolean'},
     'render-side':{type:'string'},
     'pbo-encoder':{type:'boolean'},
     'native-encoder': {type:'boolean'}, 'native-webgl': {type:'boolean'}, 'surface-stream': {type:'boolean'}, 'surface-reference': {type:'string'}, 'quality-samples': {type:'string'}, 'surface-encoder': {type:'string'}, 'export-rounds': {type:'boolean'}, 'raw-format': {type:'string',default:'rgba'}, 'raw-encoder': {type:'boolean'}, engine: { type:'string', default:'chrome' }, 'encoder-rate': { type: 'string' }, latency: { type: 'string', default: 'quality' }, encoder: { type: 'string', default: 'auto' }, queue: { type: 'string', default: '8' }, profile: { type: 'string' }, software: { type: 'boolean' }, overwrite: { type: 'boolean' }, help: { type: 'boolean' },
@@ -142,9 +145,11 @@ async function main() {
   const input = path.resolve(positionals[0]);
   if (options.round !== undefined && options.rounds !== undefined) throw Error('Use either --round or --rounds');
   const replayInput = await readReplay(input, options.rounds);
-  const {replay,rounds,singleplayer,quickplay,roundNumbers,sourceRoundCount=rounds.length} = replayInput;
+  const {replay,rounds,sourceRounds=rounds,singleplayer,quickplay,roundNumbers,sourceRoundCount=rounds.length} = replayInput;
   const quickplayExtras = !!options['quickplay-extras'];
+  const liveVersus = !!options['live-versus'];
   if (quickplayExtras && !quickplay) throw Error('--quickplay-extras requires a Quick Play (.ttr) replay');
+  if (liveVersus && singleplayer) throw Error('--live-versus requires a multiplayer (.ttrm) replay');
   const leftPlayer=process.env.REPLAY_LEFT_PLAYER;
   if(leftPlayer&&!singleplayer){
     const leaderboard=replay.replay.leaderboard;
@@ -153,6 +158,8 @@ async function main() {
     // TETR.IO uses the first leaderboard player as the left board in every round.
     if(leaderboard[0].id!==leftPlayer)leaderboard.reverse();
   }
+  const liveVersusMeta = liveVersus ? buildLiveVersusMeta(replay, sourceRounds, roundNumbers) : null;
+  let liveVersusBattleSong = null;
   const selectedRounds=options['worker-rounds']===undefined?null:options['worker-rounds']==='none'?[]:options['worker-rounds'].split(',').map(value=>number(value,'worker round',rounds.length));
   const videoOnlyWorker=windowsEncoder&&process.env.REPLAY_WORKER_VIDEO_ONLY==='1';
   if(videoOnlyWorker&&(!selectedRounds?.length||!options['worker-video-dir']||options['worker-audio']))throw Error('Video-only workers require selected rounds, shared video storage, and a separate audio leader');
@@ -164,7 +171,7 @@ async function main() {
   const limitSeconds = options.duration ? number(options.duration, 'duration', Infinity, false) : null;
   const roundFrameLimits = rounds.map(roundFrameCount);
   const expected = (round ? roundFrameLimits[round - 1] : roundFrameLimits.reduce((sum, frames) => sum + frames, 0)) / 60;
-  const maxSeconds = Math.ceil(expected + (round ? 1 : rounds.length) * 10 + 30);
+  const maxSeconds = Math.ceil(expected + (round ? 1 : rounds.length) * (liveVersus ? 18 : 10) + (liveVersus ? 45 : 30));
   const output = path.resolve(positionals[1] || input.replace(replayExtension, '-offline.mp4'));
   if (!/\.mp4$/i.test(output)) throw Error('Output must be an MP4.');
   const reportFile = options.report ? output.replace(/\.mp4$/i, '.json') : null;
@@ -211,11 +218,94 @@ async function main() {
       if(extrasResult.downloaded>0)console.log(`Cached ${extrasResult.downloaded} Quick Play extras files (${(extrasResult.bytes/1024/1024).toFixed(1)} MB).`);
     }finally{process.removeListener('SIGINT',stopExtras);process.removeListener('SIGTERM',stopExtras);}
   }
+  if(liveVersus){
+    process.once('SIGINT',stopExtras);process.once('SIGTERM',stopExtras);
+    try{
+      const versusExtras=await ensureLiveVersusExtras({
+        directory,
+        seed:replayInput.seed,
+        isLeague:liveVersusMeta.isLeague,
+        signal:extrasAbort.signal,
+        onProgress:event=>{
+          emitRenderEvent('stage',{stage:event.stage,progress:event.progress,files:event.files,bytes:event.bytes});
+          console.log(event.stage);
+        },
+      });
+      liveVersusBattleSong=versusExtras.battleSong;
+      if(versusExtras.downloaded>0)console.log(`Cached ${versusExtras.downloaded} live versus asset(s) (${(versusExtras.bytes/1024/1024).toFixed(1)} MB).`);
+    }finally{process.removeListener('SIGINT',stopExtras);process.removeListener('SIGTERM',stopExtras);}
+  }
   await mkdir(path.dirname(output), { recursive: true });
   // Keep growing raw video/PCM out of cloud-synced destination folders.
   // Completed outputs are published atomically, including across volumes.
   const temp = await mkdtemp(path.join(tmpdir(), 'replay-render-'));
-  let browser, video, audio, electronApp, roundVideo, roundAudio,continuousAudio,continuousMux,page;
+  let browser, video, audio, electronApp, roundVideo, roundAudio,continuousAudio,continuousMux,page,domOverlayWorker;
+  const overlayDir = liveVersus ? path.join(temp, 'dom-overlays') : null;
+  const readyClips = new Set(), clipWaiters = new Map();
+  let domOverlayError = null;
+  function stopDomOverlayWorker() {
+    const w = domOverlayWorker;
+    if (!w) return;
+    domOverlayWorker = null;
+    try { if (w.connected) w.send({ type: 'stop' }); } catch {}
+    try { if (w.exitCode === null && w.signalCode === null) w.kill('SIGTERM'); } catch {}
+  }
+  async function waitOverlayClip(name) {
+    if (readyClips.has(name)) return;
+    const jsonPath = path.join(overlayDir, `${name}.json`);
+    try { await access(jsonPath); readyClips.add(name); return; } catch {}
+    if (domOverlayError) throw domOverlayError;
+    await new Promise((resolve, reject) => {
+      let list = clipWaiters.get(name);
+      if (!list) { list = []; clipWaiters.set(name, list); }
+      list.push({ resolve, reject });
+    });
+  }
+  async function startDomOverlayWorker(cssR) {
+    await mkdir(overlayDir, { recursive: true });
+    const configFile = path.join(overlayDir, 'config.json');
+    await writeFile(configFile, JSON.stringify({
+      clientDirectory: directory,
+      outputDir: overlayDir,
+      width,
+      height,
+      fps,
+      cssR,
+      meta: liveVersusMeta,
+      concurrency: limitSeconds && limitSeconds <= 2 ? 2 : 4,
+      backpressure: true,
+    }));
+    const overlayEntry = path.join(here, 'offline/dom-overlay-worker.cjs');
+    const electronBinary = await electronExecutable();
+    let stderr = '';
+    const child = spawn(electronBinary, [overlayEntry, configFile, ...(options.software ? ['--software'] : [])], {
+      env: { ...engineEnvironment(overlayEntry), REPLAY_DOM_OVERLAY_CONFIG: configFile },
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+      windowsHide: true,
+    });
+    domOverlayWorker = child;
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
+    child.on('message', msg => {
+      if (msg?.type === 'clip-ready' && msg.name) {
+        readyClips.add(msg.name);
+        const list = clipWaiters.get(msg.name);
+        if (list) {
+          clipWaiters.delete(msg.name);
+          for (const w of list) w.resolve();
+        }
+      }
+    });
+    const failAll = err => {
+      domOverlayError ??= err;
+      for (const [, list] of clipWaiters) for (const w of list) w.reject(domOverlayError);
+      clipWaiters.clear();
+    };
+    child.once('error', err => failAll(err));
+    child.once('exit', code => {
+      if (domOverlayWorker === child) domOverlayWorker = null;
+      if (code && code !== 0) failAll(Error(`DOM overlay worker exited (${code}): ${stderr.trim().slice(-600)}`));
+    });
+  }
   const writeVideo=async data=>{await video.write(data);if(roundVideo)await roundVideo.write(data)};
   const fallbackVideo=createFFmpegVideo(ffmpeg,writeVideo,fallbackThreads);
   async function closeElectron(){
@@ -223,9 +313,15 @@ async function main() {
     await shutdownElectron(app,windowsEncoder?{mark}:undefined);
   }
   const roundReports=[],roundPublications=[];let roundHash,roundPublicationFailure;
-  const interrupt = () => { browser?.close().catch(() => {});electronApp?.process().kill('SIGTERM'); };
+  const interrupt = () => { stopDomOverlayWorker(); browser?.close().catch(() => {});electronApp?.process().kill('SIGTERM'); };
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
   try {
+    if (liveVersus && selectedRounds?.length !== 0) {
+      const is = width - 60, as = height - 60;
+      const ds = (is / Math.max(1, as)) < 2 ? is : 2 * as;
+      const cssR = (ds / 1600) * (appearance?.video?.zoom || 1);
+      await startDomOverlayWorker(cssR);
+    }
     emitRenderEvent('stage',{stage:'Loading game files'});
     console.log('Loading pinned native client. Browser networking is disabled.');
     if(options.engine==='electron') {
@@ -243,7 +339,18 @@ async function main() {
     const audioOnlyParticles=windowsEncoder&&selectedRounds?.length===0&&process.env.REPLAY_WINDOWS_AUDIO_PARTICLES==='1';
     const nativeClient=windowsEncoder&&process.env.REPLAY_WINDOWS_NATIVE_CLIENT==='1';
     const cache = await attachLocalClient(context, directory,{audioOnlyParticles,appearance,appearanceFile:options.appearance&&path.resolve(options.appearance)},nativeClient?electronApp:null);
-    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__quickplayExtras=${quickplayExtras};window.__replaySeed=${replayInput.seed};window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
+    if (liveVersus && !electronApp) {
+      await context.route('https://tetr.io/__overlay_clips__/*', async route => {
+        const name = path.basename(new URL(route.request().url()).pathname);
+        try {
+          const bytes = await readFile(path.join(overlayDir, name));
+          await route.fulfill({ status: 200, headers: { 'content-type': name.endsWith('.json') ? 'application/json' : 'application/octet-stream' }, body: bytes });
+        } catch {
+          await route.fulfill({ status: 404, body: '' });
+        }
+      });
+    }
+    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__quickplayExtras=${quickplayExtras};window.__liveVersus=${liveVersus};window.__liveVersusBattleSong=${JSON.stringify(liveVersusBattleSong)};window.__replaySeed=${replayInput.seed};window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
     if(deterministic)await context.addInitScript({path:path.join(here,'offline/deterministic.js')});
     if(process.env.REPLAY_GL_BATCH==='1'){
       if(!options['native-encoder']&&!windowsEncoder)throw Error('REPLAY_GL_BATCH requires a native encoder');
@@ -269,13 +376,33 @@ async function main() {
     if(!await page.evaluate(()=>!!window.__native))await page.evaluate(()=>document.getElementById('entry_button').click());
     if(process.env.REPLAY_EARLY_MUSIC==='1'){
       await Promise.race([page.waitForFunction(()=>window.__native&&window.opusResult),startupFailure]);
-      await page.evaluate(extras=>{window.__offlineEarlyMusic=extras?__native.audio.BgmPreloadDynamic('zenith'):__native.audio.BgmPreloadDecoded('shiroi-hyoutan');window.__offlineEarlyMusic.catch(()=>{});},quickplayExtras);
+      await page.evaluate(({extras,battleSong,isLeague})=>{
+        const tasks=[];
+        if(extras)tasks.push(__native.audio.BgmPreloadDynamic('zenith'));
+        else if(battleSong){
+          tasks.push(__native.audio.BgmPreloadDecoded(battleSong));
+          if(isLeague){tasks.push(__native.audio.BgmPreloadDecoded('asayake-no-taiyou'));tasks.push(__native.audio.BgmPreloadDecoded('in-sorrow-and-pains'));}
+        }else tasks.push(__native.audio.BgmPreloadDecoded('shiroi-hyoutan'));
+        window.__offlineEarlyMusic=Promise.all(tasks);window.__offlineEarlyMusic.catch(()=>{});
+      },{extras:quickplayExtras,battleSong:liveVersusBattleSong,isLeague:!!liveVersusMeta?.isLeague});
     }
     await Promise.race([page.waitForFunction(() => window.__native && document.getElementById('preload')?.classList.contains('ready')),startupFailure]);
     await page.evaluate(() => document.fonts.ready);
     if(process.env.REPLAY_AUDIO_DECODE_CACHE==='1')await page.evaluate(()=>{if(window.__audioDecodeCacheFailure)throw Error(window.__audioDecodeCacheFailure)});
     if(process.env.REPLAY_GL_BATCH==='1'&&!await page.evaluate(()=>window.__glBatchMetrics?.calls>0))throw Error('Native GL batching did not initialize');
     mark('clientReady');
+    if (liveVersus && selectedRounds?.length !== 0) {
+      await page.exposeBinding('__waitOverlayClip', async (_, name) => { await waitOverlayClip(name); });
+      await page.exposeBinding('__releaseOverlayRound', async (_, finishedIdx) => {
+        for (const stem of [`scoreslide_r${finishedIdx}`, `referee_r${finishedIdx}`, `referee_in_r${finishedIdx}`, ...(finishedIdx === 0 ? ['mission'] : [])]) {
+          await rm(path.join(overlayDir, `${stem}.rgba`), { force: true }).catch(() => {});
+          await rm(path.join(overlayDir, `${stem}.json`), { force: true }).catch(() => {});
+        }
+        if (domOverlayWorker?.connected) {
+          domOverlayWorker.send({ type: 'advance', maxRound: finishedIdx + 3 });
+        }
+      });
+    }
     if(windowsEncoder&&process.env.REPLAY_WINDOWS_HIGH_QOS==='1')await page.evaluate(()=>{
       const request=window.__windowsHighQoS;
       if(!request||(request.requestedControlMask&1)!==1||(request.requestedStateMask&1)!==0)throw Error('Windows renderer did not request performance QoS');
@@ -286,14 +413,18 @@ async function main() {
     });
     const startSelector = await Promise.race([importReplay(page,replayInput),startupFailure]);
     mark('replayImported');
-    await page.evaluate(async extras=>{
+    await page.evaluate(async({extras,battleSong,isLeague})=>{
       // Decode music before advancing virtual time. File prefetch alone leaves
       // native decode completion and normalization gain dependent on CPU speed.
       if(window.__offlineEarlyMusic)await window.__offlineEarlyMusic;
       else if(extras)await __native.audio.BgmPreloadDynamic('zenith');
+      else if(battleSong){
+        await __native.audio.BgmPreloadDecoded(battleSong);
+        if(isLeague){await __native.audio.BgmPreloadDecoded('asayake-no-taiyou');await __native.audio.BgmPreloadDecoded('in-sorrow-and-pains');}
+      }
       else await __native.audio.BgmPreloadDecoded('shiroi-hyoutan');
       while(window.__offlineBgmJobs?.size)await Promise.all([...window.__offlineBgmJobs]);
-    },quickplayExtras);
+    },{extras:quickplayExtras,battleSong:liveVersusBattleSong,isLeague:!!liveVersusMeta?.isLeague});
     mark('musicDecoded');
     if(process.env.REPLAY_WAIT_TEXTURES==='1'){
       await page.evaluate(async()=>{
@@ -301,6 +432,10 @@ async function main() {
         await Promise.all(textures.filter(texture=>texture.resource?.source instanceof HTMLImageElement).map(texture=>texture.resource.load()));
       });
       mark('texturesDecoded');
+    }
+    if (liveVersus) {
+      await page.addScriptTag({ path: path.join(here, 'offline/versus-hud.js') });
+      await page.evaluate(({ meta, overlayConfig }) => window.__installLiveVersusHUD(meta, overlayConfig), { meta: liveVersusMeta, overlayConfig: { dir: overlayDir, fps } });
     }
     await page.evaluate(async({ round,deterministic,singleplayer,startSelector,quickplayExtras,quickplayExpert }) => {
       window.__native.audio.BgmKill();
@@ -471,7 +606,7 @@ async function main() {
     const exportStart = performance.now();
     mark('exportStarted');
     if(options['native-webgl'])await page.evaluate(()=>{window.__exportCPUStart=process.cpuUsage()});
-    const result = await page.evaluate(options => __exportMovie(options), { fps, width, height, limitSeconds, maxSeconds, roundCount: sourceRoundCount, roundNumbers, singleplayer, quickplayExtras, queue, encoderMode: options.encoder, latencyMode: options.latency, encoderRate, selectedRounds, deterministic,qualityInterval,videoOnlyWorker,frameWindow,stopAfterSelected:windowsEncoder&&process.env.REPLAY_WORKER_PREFIX==='1',roundFrameLimits });
+    const result = await page.evaluate(options => __exportMovie(options), { fps, width, height, limitSeconds, maxSeconds, roundCount: sourceRoundCount, roundNumbers, singleplayer, quickplayExtras, liveVersus, queue, encoderMode: options.encoder, latencyMode: options.latency, encoderRate, selectedRounds, deterministic,qualityInterval,videoOnlyWorker,frameWindow,stopAfterSelected:windowsEncoder&&process.env.REPLAY_WORKER_PREFIX==='1',roundFrameLimits });
     result.graphicsPreset=await page.evaluate(()=>window.__native.settings.video.graphics);
     if (appearance) {
       result.appearance={
@@ -549,6 +684,7 @@ async function main() {
     if(selectedRounds!==null)console.log(`Worker finished ${result.duration.toFixed(2)}s timeline and ${result.encodedCount} selected frames in ${elapsedSeconds.toFixed(2)}s. No full video was produced by this worker.`);
     else console.log(`Saved ${output}${options['render-side']?' (diagnostic partial-board output; not a complete game export)':''}\n${result.duration.toFixed(2)}s video in ${elapsedSeconds.toFixed(2)}s total (${report.speedup.toFixed(2)}× real time; rendering ${report.renderSpeedup.toFixed(2)}×).`);
   } finally {
+    stopDomOverlayWorker();
     if(windowsEncoder&&page)await page.evaluate(()=>window.__shutdownWindowsEncoder?.()).catch(()=>{});
     await fallbackVideo.close().catch(()=>{});
     await continuousAudio?.close().catch(()=>{});

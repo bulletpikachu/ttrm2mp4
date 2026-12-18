@@ -5,7 +5,7 @@ import {Queue} from './Queue';
 import {WindowControls} from './WindowControls';
 import './style.css';
 function App(){
-  const [settings,setSettings]=useState<Settings>({outputDirectory:'',clientDirectory:'',backend:'auto',width:1920,height:1080,fps:60,quickplayExtras:false});
+  const [settings,setSettings]=useState<Settings>({outputDirectory:'',clientDirectory:'',backend:'auto',width:1920,height:1080,fps:60,quickplayExtras:false,liveVersus:false});
   const [files,setFiles]=useState<Replay[]>([]),[busy,setBusy]=useState(false),[drag,setDrag]=useState(false),[error,setError]=useState(''),[stage,setStage]=useState('Ready when you are'),[backend,setBackend]=useState('Automatic'),[progress,setProgress]=useState(0),[logs,setLogs]=useState(''),[cancelling,setCancelling]=useState(false);
   const [ready,setReady]=useState(false),[preparing,setPreparing]=useState(false);
   const [appearance,setAppearance]=useState<Appearance>({videoCount:0,assetCount:0});
@@ -111,6 +111,10 @@ function App(){
       <label className="option-toggle" title="Render Quick Play replays with live tower parallax, ruler, Hyperspeed HUD, and dynamic music (downloaded on first use)">
         <input type="checkbox" checked={!!settings.quickplayExtras} onChange={event=>setSettings(value=>({...value,quickplayExtras:event.target.checked}))}/>
         Quick Play extras
+      </label>
+      <label className="option-toggle" title="Render versus matches with canonical Tetra League layout, countdown, real HUD/score transitions, and live battle music (downloaded on first use)">
+        <input type="checkbox" checked={!!settings.liveVersus} onChange={event=>setSettings(value=>({...value,liveVersus:event.target.checked}))}/>
+        Live versus
       </label>
       <label>Save videos to<div className="folder"><input aria-label="Output folder" title={settings.outputDirectory} value={settings.outputDirectory} onChange={event=>setSettings(value=>({...value,outputDirectory:event.target.value}))}/><button aria-label="Choose output folder" onClick={()=>void folder('output')}>Browse</button></div></label>
       <label>TETR.IO game files<div className="folder"><input aria-label="Game files folder" title={settings.clientDirectory} value={settings.clientDirectory} onChange={event=>{setSettings(value=>({...value,clientDirectory:event.target.value}));setReady(false);}}/><button aria-label="Choose game files folder" onClick={()=>void folder('client')}>Browse</button></div></label>

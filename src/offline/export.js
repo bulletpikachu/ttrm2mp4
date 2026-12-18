@@ -1,4 +1,4 @@
-window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSeconds, roundCount, roundNumbers, singleplayer = false, quickplayExtras = false, queue = 8, encoderMode = "hardware", latencyMode = "quality", encoderRate = null, selectedRounds = null, deterministic = false,qualityInterval=2,roundFrameLimits=[],stopAfterSelected=false,videoOnlyWorker=false,frameWindow=null }) {
+window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSeconds, roundCount, roundNumbers, singleplayer = false, quickplayExtras = false, liveVersus = false, queue = 8, encoderMode = "hardware", latencyMode = "quality", encoderRate = null, selectedRounds = null, deterministic = false,qualityInterval=2,roundFrameLimits=[],stopAfterSelected=false,videoOnlyWorker=false,frameWindow=null }) {
   const native = window.__native;
   const soloGames = singleplayer ? [native.soloReplay] : null;
   const microtaskQueue=typeof process!=='undefined'&&process.env.REPLAY_MICROTASK_QUEUE==='1';
@@ -160,6 +160,7 @@ window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSe
     if(frameWindow&&shouldRender&&activeRound===null){
       activeRound=id;roundStart=count;await window.__beginRound({round:id,startFrame:count});window.__beginDirectRound?.();const begin=rawEncoder?.beginRound?.();if(begin?.then)await begin;
     }
+    if(liveVersus&&window.__liveVersusHUD)await window.__liveVersusHUD.update(window.__timeline.time,shouldRender||warmPrevious);
     if(shouldRender||warmPrevious){
     if(quickplayExtras&&window.__waitZenithExtras)await window.__waitZenithExtras();
     if(shouldRender&&rawEncoder?.beforeFrame)await rawEncoder.beforeFrame();
@@ -170,7 +171,7 @@ window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSe
     if(!shouldRender){let record=warmups.get(id);if(!record){record={round:id,firstFrame:count,lastFrame:count,frames:0};warmups.set(id,record)}record.lastFrame=count;record.frames++;timings.warmDraw+=wallNow()-measuredAt;}
     }
     if(shouldRender){
-    const label = quickplayExtras ? '' : singleplayer ? spans.filter(Boolean).join(' · ') : `${spans[0] || ''} VS ${spans[1] || ''}${sourceRound ? ` · ROUND ${sourceRound} / ${roundCount}` : ''}`;
+    const label = (quickplayExtras || liveVersus) ? '' : singleplayer ? spans.filter(Boolean).join(' · ') : `${spans[0] || ''} VS ${spans[1] || ''}${sourceRound ? ` · ROUND ${sourceRound} / ${roundCount}` : ''}`;
     if(rawEncoder?.compose)rawEncoder.compose({native,label,font});
     else {
     draw.drawImage(native.app.view, 0, 0, width, height);

@@ -5,7 +5,7 @@ const commands=JSON.parse(await readFile(new URL('../src/experimental/gl-command
 const batch=await readFile(new URL('../src/experimental/gl-batch.js',import.meta.url),'utf8');
 const generated=await readFile(new URL('../src/experimental/gl-writers.generated.js',import.meta.url),'utf8');
 function recorder(specialized){
-  const chunks=[],bridge={load(){},barrier(){},execute(bytes){chunks.push(Buffer.from(bytes))}};
+  const chunks=[],bridge={load(){},barrier(){},commandCount:()=>commands.length,execute(bytes){chunks.push(Buffer.from(bytes))}};
   const gl={ACTIVE_TEXTURE:0x84e0,TEXTURE0:0x84c0,TEXTURE_2D:0xde1,TEXTURE_BINDING_2D:0x8069,DRAW_FRAMEBUFFER_BINDING:0x8ca6,READ_FRAMEBUFFER_BINDING:0x8caa,FRAMEBUFFER:0x8d40,DRAW_FRAMEBUFFER:0x8ca9,READ_FRAMEBUFFER:0x8ca8,CURRENT_PROGRAM:0x8b8d,VERTEX_ARRAY_BINDING:0x85b5,VIEWPORT:0xba2,COLOR_WRITEMASK:0xc23,BLEND:0xbe2,DEPTH_TEST:0xb71,STENCIL_TEST:0xb90,SCISSOR_TEST:0xc11,CULL_FACE:0xb44};
   const original=Object.fromEntries(commands.map(c=>[c.name,()=>{}]));
   original.getIntegerv=(key,out)=>out.set(key===gl.ACTIVE_TEXTURE?[gl.TEXTURE0]:key===gl.VIEWPORT?[0,0,1920,1080]:[0]);
@@ -27,6 +27,7 @@ for(let pass=0;pass<600;pass++){
     if(pointer>=0){
       if(name==='bufferData')args[1]=73;
       if(name==='bufferSubData')args[2]=73;
+      if(name==='texSubImage2DRobustANGLE')args[8]=64;
       const length=Number(new Function('v','return '+command.bytes)(args));
       const backing=new Uint8Array(length+16);for(let i=0;i<backing.length;i++)backing[i]=(pass+i*17)%256;args[pointer]=backing.subarray(8,8+length);
     }

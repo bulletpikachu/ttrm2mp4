@@ -3,7 +3,7 @@ const path=require('node:path'),fs=require('node:fs');
 const root=path.resolve(__dirname,'..');
 // Packaged Electron launches its app entry even when Playwright supplies a script.
 if(process.env.REPLAY_ENGINE_ENTRY){
-  const allowed=['electron-main.cjs','surface-main.cjs','surface-stream-main.cjs','prepare-main.cjs'].map(name=>path.join(root,'src/experimental',name));
+  const allowed=[...['electron-main.cjs','surface-main.cjs','surface-stream-main.cjs','prepare-main.cjs'].map(name=>path.join(root,'src/experimental',name)),path.join(root,'src/offline/dom-overlay-worker.cjs')];
   if(!allowed.includes(path.resolve(process.env.REPLAY_ENGINE_ENTRY)))throw Error('Invalid rendering engine entry');
   require(process.env.REPLAY_ENGINE_ENTRY);
 }else{
@@ -137,7 +137,7 @@ if(process.env.REPLAY_ENGINE_ENTRY){
       replay.selectedRounds=selection.length===replay.rounds?undefined:selection;
       sendQueue();
     },true);
-    handle('render:initial',async()=>{const settings={outputDirectory:app.getPath('videos'),clientDirectory:initialClient,backend:'auto',width:1920,height:1080,fps:60,quickplayExtras:false,...preferences()};return {settings,platform:process.platform,clientReady:await clientReady(settings.clientDirectory),appearance:summarizeAppearance(await storedAppearance(appearancePath))};});
+    handle('render:initial',async()=>{const settings={outputDirectory:app.getPath('videos'),clientDirectory:initialClient,backend:'auto',width:1920,height:1080,fps:60,quickplayExtras:false,liveVersus:false,...preferences()};return {settings,platform:process.platform,clientReady:await clientReady(settings.clientDirectory),appearance:summarizeAppearance(await storedAppearance(appearancePath))};});
     handle('render:add',async paths=>{
       if(!Array.isArray(paths)||paths.length>100)throw Error('Choose up to 100 replay files');
       const added=[];

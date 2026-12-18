@@ -1,5 +1,5 @@
 export interface Appearance {ttc?:{name:string;warnings:string[]};tpse?:{name:string;warnings:string[]};videoCount:number;assetCount:number}
-export interface Settings {outputDirectory:string;clientDirectory:string;backend:string;width:number;height:number;fps:number;quickplayExtras?:boolean}
+export interface Settings {outputDirectory:string;clientDirectory:string;backend:string;width:number;height:number;fps:number;quickplayExtras?:boolean;liveVersus?:boolean}
 export interface Replay {id:string;path:string;name:string;rounds:number;singleplayer:boolean;quickplay?:boolean;duration:number;players?:{id:string;username:string}[];leftPlayer?:string;selectedRounds?:number[];status?:string;output?:string;directory?:string;progress?:number;files?:number;bytes?:number}
 export interface QueueState {files:Replay[];busy:boolean}
 export interface RenderEvent {jobId:string;fileId?:string;type:string;message?:string;stage?:string;backend?:string;reason?:string;round?:number;roundCount?:number;singleplayer?:boolean;seconds?:number;totalSeconds?:number;output?:string;directory?:string;progress?:number;files?:number;bytes?:number}

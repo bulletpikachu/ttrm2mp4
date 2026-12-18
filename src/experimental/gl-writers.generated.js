@@ -510,4 +510,19 @@ w[at+9]=Number(a7);
 w[at+10]=Number(a8)>>>0;
 w[at+11]=Number(a9)>>>0;
 metrics.calls++;},
+texSubImage2DRobustANGLE:function write_texSubImage2DRobustANGLE(a0,a1,a2,a3,a4,a5,a6,a7,a8,a9){
+const data=a9,payload=data==null?null:ArrayBuffer.isView(data)?new Uint8Array(data.buffer,data.byteOffset,data.byteLength):new Uint8Array(data);const size=96+(payload?(payload.length+7)&~7:0);
+const start=writer.allocate(size),at=start/8,w=writer.words;w[at]=72;w[at+1]=start+size;
+w[at+2]=Number(a0)>>>0;
+w[at+3]=Number(a1);
+w[at+4]=Number(a2);
+w[at+5]=Number(a3);
+w[at+6]=Number(a4);
+w[at+7]=Number(a5);
+w[at+8]=Number(a6)>>>0;
+w[at+9]=Number(a7)>>>0;
+w[at+10]=Number(a8);
+w[at+11]=payload?start+96:0;
+if(payload)writer.bytes.set(payload,start+96);
+metrics.calls++;},
 });

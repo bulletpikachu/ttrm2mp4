@@ -70,5 +70,6 @@
   {"name":"vertexAttribPointer","types":"uiubio"},
   {"name":"vertexAttribDivisor","types":"uu"},
   {"name":"viewport","types":"iiii"},
-  {"name":"blitFramebuffer","types":"iiiiiiiiuu"}
+  {"name":"blitFramebuffer","types":"iiiiiiiiuu"},
+  {"name":"texSubImage2DRobustANGLE","types":"uiiiiiuuid","bytes":"v[8]","nullable":true,"proc":"PFNGLTEXSUBIMAGE2DROBUSTANGLEPROC"}
 ]

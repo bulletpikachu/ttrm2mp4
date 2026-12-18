@@ -12,7 +12,7 @@ export function patchClient(source,{audioOnlyParticles=false,appearance=null}={}
   replace('vt("entry_button").addEventListener("click",(function(e){let t=', 'vt("entry_button").addEventListener("click",(window.__offlineEntryBound=true,function(e){if(window.__offlineMode){An.login("offline","000000000000000000000000","offline-replay",!1);An.setRole("anon");document.body.classList.add("anon");vt("entry_form").classList.add("hidden");Dn.finish();return}let t=');
   replace('const s={get id(){return n.id},get state()', 'const s={get _ctx(){return n},get id(){return n.id},get state()');
   replace('oc=new o.Application({','window.__nativePixi=o,oc=new o.Application({');
-  replace('window.DEVHOOK_LOAD_REPLAY_RAW=e=>', `window.__native={get games(){return ga},get soloReplay(){return Si},get app(){return oc},get foreground(){return ac},get pixi(){return window.__nativePixi},get settings(){return rt},get audio(){return Ia},get Zenith(){return tr.Zenith},get zenithAudioParams(){return {La,Sa,Ta,za}},get zenithEngine(){return fe},get zenithStats(){return ni.getZenithStats()},get background(){return Jl},hideMenus(){ji(!1)}};window.DEVHOOK_LOAD_REPLAY_RAW=e=>`);
+  replace('window.DEVHOOK_LOAD_REPLAY_RAW=e=>', `window.__native={get games(){return ga},get soloReplay(){return Si},get app(){return oc},get foreground(){return ac},get pixi(){return window.__nativePixi},get settings(){return rt},get audio(){return Ia},get effects(){return Rl},get Zenith(){return tr.Zenith},get zenithAudioParams(){return {La,Sa,Ta,za}},get zenithEngine(){return fe},get zenithStats(){return ni.getZenithStats()},get background(){return Jl},hideMenus(){ji(!1)}};window.DEVHOOK_LOAD_REPLAY_RAW=e=>`);
   // The countdown can reveal a replay board after the tick that updates animations.
   // Give it the opening slide position before the exporter can draw it.
   replace(
@@ -20,7 +20,7 @@ export function patchClient(source,{audioOnlyParticles=false,appearance=null}={}
     `case "slow": {
       const holder = this.self.hm.H.holder;
       const startPivot = zs(Ic.x * this.H + 1600);
-      if (this.options.display_replay) holder.pivot.y = startPivot;
+      if (this.options.display_replay || window.__liveVersus) holder.pivot.y = startPivot;
       Tc.animate(holder, {0: {"pivot.y": startPivot}, 1: {"pivot.y": zs(Ic.x * this.Hh)}}, .5, a(.06, .18, .42, 1.16));
       break;
     }`,
@@ -62,6 +62,35 @@ export function patchClient(source,{audioOnlyParticles=false,appearance=null}={}
   replace(
     'Ia.BgmPlaySmoothly(document.body.classList.contains("inpair")||document.body.classList.contains("matchmaking")?"touhoudaiensei":t||"shikiichi-made-mousukoshi")',
     'window.__quickplayExtras?Ia.BgmFadeOut(.5):Ia.BgmPlaySmoothly(document.body.classList.contains("inpair")||document.body.classList.contains("matchmaking")?"touhoudaiensei":t||"shikiichi-made-mousukoshi")',
+  );
+  // Live versus presentation support (canonical layout, countdown, battle BGM, targeting, and Chromium DOM overlays).
+  replace(
+    'GlobalShout:function(t,n,s){if(e.c.IsServer())return;if(!e.hm.IsFullMode())return;if(!e.iom.IsLocal()&&!s)return;',
+    'GlobalShout:function(t,n,s){if(e.c.IsServer())return;if(!e.hm.IsFullMode())return;if(!e.iom.IsLocal()&&!s)return;if(window.__liveVersus&&String(t).startsWith("mission"))window.__liveVersusHUD?.onMission(t,n);',
+  );
+  replace(
+    'r.on("start",(function(){vt("replaytools").classList.remove("disabled"),Ia.BgmPlaySmoothly("shiroi-hyoutan");',
+    'r.on("start",(function(){vt("replaytools").classList.remove("disabled"),Ia.BgmPlaySmoothly(window.__liveVersus&&window.__liveVersusBattleSong?window.__liveVersusBattleSong:"shiroi-hyoutan");',
+  );
+  replace(
+    'r.on("garbage",(()=>l.getPos())),l.on("garbage",(()=>r.getPos()));',
+    'r.on("garbage",(()=>l.getPos())),l.on("garbage",(()=>r.getPos())),window.__liveVersus&&(r.on("target",((e,t)=>{e===l.id&&l.setTargeted(t)})),r.on("enemy",((e,t)=>{e===l.id&&l.setEnemy(t)})),l.on("target",((e,t)=>{e===r.id&&r.setTargeted(t)})),l.on("enemy",((e,t)=>{e===r.id&&r.setEnemy(t)})));',
+  );
+  replace(
+    'if(t=Qt(t),"multi"===e)t.display_replay=!0,t.countdown=!0,t.countdown_count=0,t.precountdown=700,t.prestart=50,t.mission="",t.zoominto="slow";',
+    'if(t=Qt(t),"multi"===e){if(window.__liveVersus){const cinematic="cinematic"===t.zoominto;t.display_replay=!1,t.countdown=!0,t.countdown_count=Number.isFinite(t.countdown_count)?t.countdown_count:3,t.countdown_interval=Number.isFinite(t.countdown_interval)?t.countdown_interval:1e3,t.precountdown=Math.min(Number.isFinite(t.precountdown)?t.precountdown:700,cinematic?5e3:1e3),t.prestart=cinematic?Math.min(Number.isFinite(t.prestart)?t.prestart:1e3,1e3):50,t.mission=t.mission||"",t.zoominto=t.zoominto||"slow";}else t.display_replay=!0,t.countdown=!0,t.countdown_count=0,t.precountdown=700,t.prestart=50,t.mission="",t.zoominto="slow";}',
+  );
+  replace(
+    'r.setGame(Zo[0].options),r.createGameHolder(),r.location(-.35,-.1,1,!0),r.startGame(),Zo[1].options.nosound=!0,l.setGame(Zo[1].options),l.createGameHolder(),l.location(.45,-.1,1,!0),l.startGame()',
+    'window.__liveVersusHUD?.onRoundStart(o),r.setGame(Zo[0].options),r.createGameHolder(),r.location(window.__liveVersus?-.4:-.35,window.__liveVersus?0:-.1,1,!0),r.startGame(),Zo[1].options.nosound=!0,window.__liveVersus&&(Zo[1].options.mission=""),l.setGame(Zo[1].options),l.createGameHolder(),l.location(window.__liveVersus?.4:.45,window.__liveVersus?0:-.1,1,!0),l.startGame()',
+  );
+  replace(
+    '("next"===oa||"normal"===oa&&vt("replaytools_button_nextround").classList.contains("active"))&&ca?(ni.setUnsafeTimeout((()=>{Zo=[],ea=null,sa=!1,ga.length=0}),"next"===oa?50:500),void ni.setUnsafeTimeout((()=>{t.endNow(),ca()}),"next"===oa?100:1e3)):',
+    '("next"===oa||"normal"===oa&&vt("replaytools_button_nextround").classList.contains("active"))&&ca?(window.__liveVersus?(window.__liveVersusHUD?.onRoundEnd({hasNext:!0}),ni.setUnsafeTimeout((()=>{la.forEach((e=>e.endNow()))}),4500),ni.setUnsafeTimeout((()=>{Zo=[],ea=null,sa=!1,ga.length=0}),5900),void ni.setUnsafeTimeout((()=>{ca()}),6100)):(ni.setUnsafeTimeout((()=>{Zo=[],ea=null,sa=!1,ga.length=0}),"next"===oa?50:500),void ni.setUnsafeTimeout((()=>{t.endNow(),ca()}),"next"===oa?100:1e3))):',
+  );
+  replace(
+    'Ia.BgmFadeOut(.2),ni.setUnsafeTimeout((()=>{ji(!0),Ia.BgmPlaySmoothly(document.body.classList.contains("inpair")||document.body.classList.contains("matchmaking")?"touhoudaiensei":ra||aa||"shikiichi-made-mousukoshi"),vt("replay").classList.add("hidden"),vt("replaytools").classList.add("hidden"),Zo=[],ea=null,sa=!1,ga.length=0}),500),void ni.setUnsafeTimeout((()=>{t.endNow()}),1e3)',
+    'window.__liveVersus?(()=>{const d=window.__liveVersusHUD?.onRoundEnd({hasNext:!1})||8e3;Ia.BgmFadeOut(.5);d>=6e3&&ni.setUnsafeTimeout((()=>{la.forEach((e=>e.endNow()))}),2800);ni.setUnsafeTimeout((()=>{ji(!0),vt("replay").classList.add("hidden"),vt("replaytools").classList.add("hidden"),Zo=[],ea=null,sa=!1,ga.length=0}),d);ni.setUnsafeTimeout((()=>{t.endNow()}),d+200)})():(Ia.BgmFadeOut(.2),ni.setUnsafeTimeout((()=>{ji(!0),Ia.BgmPlaySmoothly(document.body.classList.contains("inpair")||document.body.classList.contains("matchmaking")?"touhoudaiensei":ra||aa||"shikiichi-made-mousukoshi"),vt("replay").classList.add("hidden"),vt("replaytools").classList.add("hidden"),Zo=[],ea=null,sa=!1,ga.length=0}),500),void ni.setUnsafeTimeout((()=>{t.endNow()}),1e3))',
   );
   replace('i||document.body.classList.contains("banstatus_restrict")||hr.connect()', 'void 0');
   const video=appearance?.video;

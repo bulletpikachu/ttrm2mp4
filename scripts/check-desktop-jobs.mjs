@@ -4,17 +4,23 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {RenderJobs,inspectReplay,validateSettings} from '../desktop/jobs.mjs';
-import {readReplay} from '../src/offline/replay.mjs';
+import {buildLiveVersusMeta,readReplay} from '../src/offline/replay.mjs';
 const temp=await mkdtemp(path.join(tmpdir(),'replay-job-check-'));
 try{
   const client=path.join(temp,'client'),output=path.join(temp,'out');await mkdir(client);await mkdir(output);
   await writeFile(path.join(client,'manifest.json'),JSON.stringify({format:1,entries:{}}));
   const input=path.join(temp,'sample.ttrm');
-  const rounds=[60,120,180].map(frames=>Array.from({length:2},()=>({replay:{frames,events:[]}})));
-  await writeFile(input,JSON.stringify({replay:{rounds}}));
+  const rounds=[60,120,180].map((frames,i)=>[{id:'p1',username:'alice',alive:i!==1,active:true,replay:{frames,events:[]}},{id:'p2',username:'bob',alive:i===1,active:true,replay:{frames,events:[]}}]);
+  await writeFile(input,JSON.stringify({gamemode:'league',replay:{leaderboard:[{id:'p1',username:'alice',wins:2},{id:'p2',username:'bob',wins:1}],rounds}}));
   const file=await inspectReplay(input);assert.equal(file.rounds,3);assert.equal(file.duration,6);
   const selection=await readReplay(input,'3,1');
   assert.deepEqual(selection.roundNumbers,[1,3]);assert.deepEqual(selection.replay.replay.rounds,[rounds[0],rounds[2]]);
+  const liveMeta=buildLiveVersusMeta(selection.replay,selection.sourceRounds,selection.roundNumbers);
+  assert.equal(liveMeta.modename,'TETRA LEAGUE');assert.equal(liveMeta.isLeague,true);assert.equal(liveMeta.ft,2);
+  assert.deepEqual(liveMeta.rounds,[
+    {sourceRound:1,leftBefore:0,rightBefore:0,winner:'left',leftAfter:1,rightAfter:0,isMatchEnd:false},
+    {sourceRound:3,leftBefore:1,rightBefore:1,winner:'left',leftAfter:2,rightAfter:1,isMatchEnd:true},
+  ]);
   assert.deepEqual((await readReplay(input,'3,2,1')).rounds,rounds);
   for(const invalid of ['','0','4','1,1','1.5'])await assert.rejects(readReplay(input,invalid),/distinct rounds/);
   const soloInput=path.join(temp,'sprint.TTR');
@@ -40,7 +46,7 @@ try{
     return spawn(process.execPath,['-e',`require('node:fs').writeFileSync(process.argv[1],'new export');process.send({type:'render-event',event:{type:'progress',seconds:1}});process.disconnect();`,args[2]],options);
   }});
   const appearance=path.join(temp,'imported appearance.json');
-  jobs.on('event',event=>events.push(event));jobs.start([{...file,selectedRounds:[1,3]},{...file,selectedRounds:[2]},solo,quickplay],{...settings,quickplayExtras:true,duration:2},appearance);
+  jobs.on('event',event=>events.push(event));jobs.start([{...file,selectedRounds:[1,3]},{...file,selectedRounds:[2]},solo,quickplay],{...settings,quickplayExtras:true,liveVersus:true,duration:2},appearance);
   assert.throws(()=>jobs.start([file],settings),/already running/);
   await jobs.active.done;
   assert.equal(launches[0][launches[0].indexOf('--backend')+1],'auto');
@@ -51,6 +57,10 @@ try{
   assert(!launches[0].includes('--quickplay-extras'));
   assert(!launches[2].includes('--quickplay-extras'));
   assert(launches[3].includes('--quickplay-extras'),'Quick Play extras only forwards for Quick Play replays');
+  assert(launches[0].includes('--live-versus'),'Live versus forwards for multiplayer replays');
+  assert(launches[1].includes('--live-versus'),'Live versus forwards for multiplayer replays');
+  assert(!launches[2].includes('--live-versus'),'Live versus skips single-player replays');
+  assert(!launches[3].includes('--live-versus'),'Live versus skips Quick Play replays');
   assert.deepEqual(launches[0].slice(-2),['--appearance',appearance]);
   assert.equal(await readFile(path.join(output,'sample.mp4'),'utf8'),'existing export');
   assert.equal(await readFile(oldReport,'utf8'),'existing report');

@@ -18,13 +18,13 @@ export async function inspectReplay(file){
   return {id:randomUUID(),path:file,name:path.basename(file),players,singleplayer,quickplay,rounds:rounds.length,duration:rounds.reduce((sum,round)=>sum+roundFrameCount(round),0)/60};
 }
 export function validateSettings(settings){
-  const {outputDirectory,clientDirectory,backend='auto',width=1920,height=1080,fps=60,quickplayExtras=false}=settings||{};
+  const {outputDirectory,clientDirectory,backend='auto',width=1920,height=1080,fps=60,quickplayExtras=false,liveVersus=false}=settings||{};
   if(typeof outputDirectory!=='string'||!path.isAbsolute(outputDirectory))throw Error('Choose an output folder');
   if(typeof clientDirectory!=='string'||!path.isAbsolute(clientDirectory))throw Error('Choose the prepared game-files folder');
   if(!['auto','portable','mac','windows-nvidia'].includes(backend))throw Error('Invalid rendering backend');
   if(!Number.isInteger(width)||!Number.isInteger(height)||width<2||height<2||width>3840||height>2160||width%2||height%2)throw Error('Invalid video dimensions');
   if(!Number.isInteger(fps)||fps<1||fps>60)throw Error('Frame rate must be 1–60');
-  return {outputDirectory,clientDirectory,backend,width,height,fps,quickplayExtras:Boolean(quickplayExtras)};
+  return {outputDirectory,clientDirectory,backend,width,height,fps,quickplayExtras:Boolean(quickplayExtras),liveVersus:Boolean(liveVersus)};
 }
 async function outputPath(directory,input,roundsFolder=true){
   const stem=path.basename(input).replace(replayExtension,'');
@@ -62,6 +62,7 @@ export class RenderJobs extends EventEmitter{
         const args=[file.path,output,'--client',settings.clientDirectory,'--backend',settings.backend,'--width',String(settings.width),'--height',String(settings.height),'--fps',String(settings.fps)];
         if(item.selectedRounds)args.push('--rounds',item.selectedRounds.join(','));
         if(settings.quickplayExtras&&file.quickplay)args.push('--quickplay-extras');
+        if(settings.liveVersus&&!file.singleplayer)args.push('--live-versus');
         if(appearance)args.push('--appearance',appearance);
         await new Promise((resolve,reject)=>{
           const child=this.spawnWorker(this.executable,[path.join(this.root,'desktop/worker.cjs'),...args],{

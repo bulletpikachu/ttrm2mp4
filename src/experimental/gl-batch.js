@@ -47,7 +47,8 @@
     }
     const specialized=specialize?window.__createGLWriters(writer,gl,state,textures,enabled,metrics):null;
     if(specialized)metrics.specialized=true;
-    for(const [opcode,command]of commands.entries())if(typeof original[command.name]==='function'){
+    const maxOpcode=typeof bridge.commandCount==='function'?bridge.commandCount():72;
+    for(const [opcode,command]of commands.entries())if(opcode<maxOpcode&&typeof original[command.name]==='function'){
       if(specialized){define(command.name,specialized[command.name]);continue;}
       const {types}=command,pointer=types.indexOf('d'),header=(types.length+2)*8;
       define(command.name,(...args)=>{
