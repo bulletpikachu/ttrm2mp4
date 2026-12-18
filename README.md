@@ -39,17 +39,17 @@ npm run render -- example.ttrm highlights.mp4 --rounds 1,3,5
 npm run render -- --help
 ```
 
-Selected rounds play in match order, and individual clips keep their original round numbers. Pass `--appearance <file>` to apply a `.ttc` or `.tpse` file.
+Selected rounds play in match order, and individual clips keep their original round numbers. Pass `--appearance <file>` to apply a `.ttc` or `.tpse` file, `--live-versus` for simulated live Tetra League/versus overlays and battle music on `.ttrm` matches, or `--quickplay-extras` for Quick Play presentation overlays on `.ttr` replays.
 
 ## Hardware-accelerated rendering
 
 `ttrm2mp4` uses native GPU rendering and encoding to speed up exports. When a native backend isn’t available, it automatically falls back to Chrome (or bundled Electron in the desktop app).
 
-- **Apple Silicon (macOS):** Accelerated with **Metal**, reaching **10.4× real-time** on an M3 Pro and **25.0× real-time** on an M5 Ultra at 1080p60.
+- **Apple Silicon (macOS):** Accelerated with **Metal**, **VideoToolbox**, and parallel round sharding (`x264` + hardware H.264), reaching **10.4× real-time** on an M3 Pro (solo) and **44.3× real-time** total (**51.8×** rendering) on an M5 Ultra at 1080p60.
 - **Windows (NVIDIA):** Accelerated with **Direct3D 11** and **NVENC**, reaching **7.2× real-time** at 1080p60 on an RTX 2060.
 - **Windows (AMD):** Native AMD acceleration is not currently supported.
 
-See [docs/native-setup.md](docs/native-setup.md) for native setup instructions.
+See [docs/native-setup.md](docs/native-setup.md) for setup instructions, and [docs/apple-silicon.md](docs/apple-silicon.md) / [docs/nvidia.md](docs/nvidia.md) for platform notes.
 
 ---
 
