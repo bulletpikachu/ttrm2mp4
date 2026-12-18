@@ -11,6 +11,7 @@
 #include <EGL/eglext_angle.h>
 #include <GLES3/gl3.h>
 #include <GLES2/gl2ext.h>
+#include <GLES2/gl2ext_angle.h>
 #include <nvEncodeAPI.h>
 #include <memory>
 #include <fstream>
@@ -194,4 +195,5 @@ static napi_value Execute(napi_env e,napi_callback_info i){return Call(e,[&]{siz
 static napi_value Barrier(napi_env e,napi_callback_info){return Call(e,[&]{driver.Pause();return Num(e,0);});}
 static napi_value StartThread(napi_env e,napi_callback_info){return Call(e,[&]{driver.Start();return Num(e,0);});}
 static napi_value ThreadStats(napi_env e,napi_callback_info){return Call(e,[&]{driver.Pause();napi_value out,text;napi_create_object(e,&out);napi_create_string_utf8(e,driver.jobs?"asynchronous-command-driver":"synchronous-command-batching",NAPI_AUTO_LENGTH,&text);napi_set_named_property(e,out,"mode",text);for(auto item:{std::pair<const char*,double>{"batches",(double)commandBatches},{"commands",(double)commandCount},{"jobs",(double)driver.jobs},{"pauses",(double)driver.pauses},{"workMs",driver.workMs},{"cpuMs",driver.cpuMs}})napi_set_named_property(e,out,item.first,Num(e,item.second));return out;});}
-NAPI_MODULE_INIT(){for(auto item:{std::pair<const char*,napi_callback>{"requestHighQoS",RequestHighQoS},{"initialize",Initialize},{"configureCompute",ConfigureCompute},{"open",Open},{"compose",Compose},{"encode",Encode},{"close",Close},{"snapshot",Snapshot},{"stats",Stats},{"shutdown",Shutdown},{"load",Load},{"execute",Execute},{"barrier",Barrier},{"threadStats",ThreadStats},{"startThread",StartThread}}){napi_value fn;napi_create_function(env,item.first,NAPI_AUTO_LENGTH,item.second,nullptr,&fn);napi_set_named_property(env,exports,item.first,fn);}return exports;}
+static napi_value CommandCount(napi_env e,napi_callback_info){return Num(e,(double)(sizeof(CommandArgs)/sizeof(*CommandArgs)));}
+NAPI_MODULE_INIT(){for(auto item:{std::pair<const char*,napi_callback>{"requestHighQoS",RequestHighQoS},{"initialize",Initialize},{"configureCompute",ConfigureCompute},{"open",Open},{"compose",Compose},{"encode",Encode},{"close",Close},{"snapshot",Snapshot},{"stats",Stats},{"shutdown",Shutdown},{"load",Load},{"execute",Execute},{"barrier",Barrier},{"threadStats",ThreadStats},{"startThread",StartThread},{"commandCount",CommandCount}}){napi_value fn;napi_create_function(env,item.first,NAPI_AUTO_LENGTH,item.second,nullptr,&fn);napi_set_named_property(env,exports,item.first,fn);}return exports;}

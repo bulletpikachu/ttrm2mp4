@@ -24,6 +24,7 @@ const {
   fps = 60,
   cssR,
   meta,
+  selectedRounds = null,
   concurrency = 4,
 } = config;
 
@@ -61,11 +62,17 @@ function buildJobs() {
   const leftName = String(meta.left?.username || 'PLAYER 1').toUpperCase();
   const rightName = String(meta.right?.username || 'PLAYER 2').toUpperCase();
 
+  // Parallel workers only render their assigned rounds (plus the tail warmup of each preceding round).
+  const wantedRounds = Array.isArray(selectedRounds)
+    ? new Set(selectedRounds.flatMap(r => (r > 1 ? [r - 1, r] : [r])))
+    : null;
+  const needRound = idx => !wantedRounds || wantedRounds.has(idx + 1);
+
   // Priority 1: Round 1 opening + reusable FINISH!
   if (meta.isLeague) {
     jobs.push({ type: 'league_watermark', name: 'league_watermark', roundGate: 0 });
   }
-  if (showReferee && rounds.length) {
+  if (showReferee && rounds.length && needRound(0)) {
     jobs.push({
       type: 'referee_static',
       name: 'referee_r0',
@@ -77,7 +84,7 @@ function buildJobs() {
       rightWins: rounds[0].rightBefore,
     });
   }
-  if (meta.firstMission) {
+  if (meta.firstMission && needRound(0)) {
     jobs.push({
       type: 'mission',
       name: 'mission',
@@ -86,12 +93,13 @@ function buildJobs() {
       missionText: meta.firstMission,
     });
   }
-  if (rounds.some((r, idx) => idx < rounds.length - 1 || !r.isMatchEnd)) {
+  if (rounds.some((r, idx) => needRound(idx) && (idx < rounds.length - 1 || !r.isMatchEnd))) {
     jobs.push({ type: 'shout', name: 'finish', roundGate: 0, className: 'shout gameshort', text: 'FINISH!', durationMs: 1750 });
   }
 
   // Priority 2: Chronological round-by-round transitions + subsequent referee states
   for (let i = 0; i < rounds.length; i++) {
+    if (!needRound(i)) continue;
     const r = rounds[i];
     if (i > 0 && showReferee) {
       jobs.push({
@@ -135,7 +143,7 @@ function buildJobs() {
 
   // Priority 3: Match end (GAME! + VICTORY/DEFEAT or #victory)
   const endRoundIdx = rounds.findIndex(r => r.isMatchEnd);
-  const endRound = endRoundIdx >= 0 ? rounds[endRoundIdx] : null;
+  const endRound = endRoundIdx >= 0 && needRound(endRoundIdx) ? rounds[endRoundIdx] : null;
   if (endRound) {
     jobs.push({ type: 'shout', name: 'game', roundGate: endRoundIdx, className: 'shout game', text: 'GAME!', durationMs: 3000 });
     if (meta.isLeague) {

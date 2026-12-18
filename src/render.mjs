@@ -19,6 +19,7 @@ import {createContinuousAudio} from './offline/continuous-audio.mjs';
 import {createContinuousMux} from './offline/continuous-mux.mjs';
 import {createFFmpegVideo} from './offline/ffmpeg-video.mjs';
 import {closeElectron as shutdownElectron} from './offline/electron-shutdown.mjs';
+import {terminateWindowsProcessTree} from './offline/windows-process-tree.mjs';
 import {validateFrameWindow} from './offline/frame-ranges.mjs';
 
 import {resourcePath,defaultClientDirectory,audioCacheDirectory,electronExecutable,engineEnvironment,emitRenderEvent} from './offline/runtime.mjs';
@@ -248,7 +249,10 @@ async function main() {
     if (!w) return;
     domOverlayWorker = null;
     try { if (w.connected) w.send({ type: 'stop' }); } catch {}
-    try { if (w.exitCode === null && w.signalCode === null) w.kill('SIGTERM'); } catch {}
+    if (w.exitCode === null && w.signalCode === null) {
+      if (process.platform === 'win32') terminateWindowsProcessTree(w).catch(() => {});
+      else try { w.kill('SIGTERM'); } catch {}
+    }
   }
   async function waitOverlayClip(name) {
     if (readyClips.has(name)) return;
@@ -272,7 +276,8 @@ async function main() {
       fps,
       cssR,
       meta: liveVersusMeta,
-      concurrency: limitSeconds && limitSeconds <= 2 ? 2 : 4,
+      selectedRounds: frameWindow ? null : selectedRounds,
+      concurrency: (limitSeconds && limitSeconds <= 2) || selectedRounds?.length ? 2 : 4,
       backpressure: true,
     }));
     const overlayEntry = path.join(here, 'offline/dom-overlay-worker.cjs');

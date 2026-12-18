@@ -23,7 +23,8 @@ import {makeFrameWindows,verifyFrameWorker,createFragmentCollector} from './offl
 import {hostResources,resourceDefaults} from './offline/render-policy.mjs';
 
 import {defaultClientDirectory,emitRenderEvent,forwardRenderEvents} from './offline/runtime.mjs';
-import {readReplay,roundFrameCount} from './offline/replay.mjs';
+import {buildLiveVersusMeta,readReplay,roundFrameCount} from './offline/replay.mjs';
+import {ensureLiveVersusExtras} from './offline/prepare-versus.mjs';
 const worker=fileURLToPath(new URL('./render.mjs',import.meta.url));
 async function publishFile(source,target){
   try{await rename(source,target)}catch(error){if(error.code!=='EXDEV')throw error;const staged=path.join(path.dirname(target),`.${path.basename(target)}.${randomUUID()}.partial`);try{await copyFile(source,staged,fsConstants.COPYFILE_EXCL);await rename(staged,target)}finally{await rm(staged,{force:true})}}
@@ -60,7 +61,11 @@ async function main(){
   const reportFile=o.report?output.replace(/\.mp4$/i,'.json'):null;
   const appearance=o.appearance&&path.resolve(o.appearance);
   if(!/\.mp4$/i.test(output))throw Error('Output must be an MP4');
-  const {rounds,roundNumbers}=await readReplay(input,o.rounds);
+  const {replay,seed,rounds,sourceRounds=rounds,roundNumbers}=await readReplay(input,o.rounds);
+  if(o['live-versus']){
+    const liveMeta=buildLiveVersusMeta(replay,sourceRounds,roundNumbers);
+    await ensureLiveVersusExtras({directory:path.resolve(o.client),seed,isLeague:liveMeta.isLeague});
+  }
   const exportRoundFiles=rounds.length>1;
   const checkTargets=reportFile?[output,reportFile]:[output];
   if(exportRoundFiles)checkTargets.push(directory);
