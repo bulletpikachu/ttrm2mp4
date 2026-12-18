@@ -22,5 +22,5 @@ try{await access(path.join(source,'config.mak'))}catch{
 }
 await run('make',['-j',String(Math.min(8,availableParallelism()))],source);
 process.env.REPLAY_X264_SOURCE=source;
-for(const script of ['build-angle-surface.mjs','build-surface-planes.mjs','build-x264-surface.mjs','build-audio-mixer.mjs','build-central-encoder.mjs'])await run(process.execPath,[path.join(root,'scripts',script)]);
+for(const script of ['build-angle-surface.mjs','build-surface-planes.mjs','build-x264-surface.mjs','build-vt-surface.mjs','build-audio-mixer.mjs','build-central-encoder.mjs'])await run(process.execPath,[path.join(root,'scripts',script)]);
 console.log('Native modules built. Rendering uses local files and disables browser networking.');

@@ -11,6 +11,7 @@ window.__installLiveVersusHUD = function (meta, overlayConfig) {
   const scaleY = height / 1080;
   const fps = overlayConfig.fps || 60;
   const overlayDir = overlayConfig.dir;
+  const sharedOverlay = !!overlayConfig.shared;
   const nodeFs = typeof require === 'function' ? require('node:fs') : null;
   const nodePath = typeof require === 'function' ? require('node:path') : null;
 
@@ -186,15 +187,20 @@ window.__installLiveVersusHUD = function (meta, overlayConfig) {
     };
   }
 
+  function clipRoundIdx(index) {
+    const info = getRound(index);
+    return Math.max(0, (Number(info.sourceRound) || (index + 1)) - 1);
+  }
+
   function onRoundStart(roundNumber) {
     const nextIdx = Math.max(0, (Number(roundNumber) || 1) - 1);
     if (nextIdx > currentRoundIndex) {
-      const finishedIdx = currentRoundIndex;
-      closeClip(`scoreslide_r${finishedIdx}`);
-      closeClip(`referee_r${finishedIdx}`);
-      closeClip(`referee_in_r${finishedIdx}`);
-      if (finishedIdx === 0) closeClip('mission');
-      void window.__releaseOverlayRound?.(finishedIdx);
+      const finishedClipIdx = clipRoundIdx(currentRoundIndex);
+      closeClip(`scoreslide_r${finishedClipIdx}`);
+      closeClip(`referee_r${finishedClipIdx}`);
+      closeClip(`referee_in_r${finishedClipIdx}`);
+      if (finishedClipIdx === 0) closeClip('mission');
+      if (!sharedOverlay) void window.__releaseOverlayRound?.(finishedClipIdx);
     }
     currentRoundIndex = nextIdx;
     slideState = null;
@@ -202,10 +208,11 @@ window.__installLiveVersusHUD = function (meta, overlayConfig) {
     matchEndState = null;
     slideSlot.hide();
     shoutSlot.hide();
+    const cIdx = clipRoundIdx(nextIdx);
     if (showReferee) {
       refVisible = true;
-      if (nextIdx > 0) {
-        refSlideIn = { clipName: `referee_in_r${nextIdx}`, startAt: now(), duration: 500 };
+      if (cIdx > 0) {
+        refSlideIn = { clipName: `referee_in_r${cIdx}`, startAt: now(), duration: 500 };
       } else {
         refSlideIn = null;
       }
@@ -238,8 +245,9 @@ window.__installLiveVersusHUD = function (meta, overlayConfig) {
     shoutState = { clipName: 'finish', startAt: t, duration: 1750 };
     if (hasNext) {
       const special = hasSpecialBadge(info);
+      const cIdx = clipRoundIdx(currentRoundIndex);
       slideState = {
-        clipName: `scoreslide_r${currentRoundIndex}`,
+        clipName: `scoreslide_r${cIdx}`,
         startAt: t + 1500,
         impactAt: t + 1750,
         pingAt: t + 3000,
@@ -330,16 +338,17 @@ window.__installLiveVersusHUD = function (meta, overlayConfig) {
 
     // 1. #referee top bar
     if (showReferee && refVisible) {
+      const cIdx = clipRoundIdx(currentRoundIndex);
       if (refSlideIn) {
         const elapsed = t - refSlideIn.startAt;
         if (elapsed >= refSlideIn.duration) {
           refSlideIn = null;
-          await refSlot.show(`referee_r${currentRoundIndex}`, 0);
+          await refSlot.show(`referee_r${cIdx}`, 0);
         } else {
           await refSlot.show(refSlideIn.clipName, Math.max(0, Math.floor((elapsed / 1000) * fps)));
         }
       } else {
-        await refSlot.show(`referee_r${currentRoundIndex}`, 0);
+        await refSlot.show(`referee_r${cIdx}`, 0);
       }
     } else {
       refSlot.hide();

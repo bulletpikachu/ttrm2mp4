@@ -159,8 +159,8 @@ Use npm run render-portable -- --help for all portable renderer options.`);
     await run('src/render-windows-fast.mjs',[...args.filter(arg=>!['--export-rounds','--deterministic'].includes(arg)),...(positionals[1]?[]:[output]),'--jobs',String(jobs)]);
   }else if(selection.backend==='mac'){
     if(values.jobs!==undefined&&jobs!==1)throw Error('Mac fast rendering uses one continuous drawing worker');
-    console.log(`Using one drawing worker and ${nativeThreads} encoder thread(s).`);
-    await run('src/render-fast.mjs',[...args,'--threads',String(nativeThreads)]);
+    console.log(`Using Apple Silicon native renderer (${nativeThreads} default encoder thread(s)).`);
+    await run('src/render-fast.mjs',[...args,'--threads',String(nativeThreads)],{env:{...process.env,REPLAY_AUTO_DEFAULT_THREADS:threads===undefined?'1':'0'}});
   }else{
     if(values.jobs!==undefined)throw Error('Portable rendering uses one drawing worker; remove --jobs');
     const count=threads??defaults.portableThreads;

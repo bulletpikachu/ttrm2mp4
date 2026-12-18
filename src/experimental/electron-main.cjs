@@ -1,6 +1,7 @@
 const {app,BrowserWindow,powerSaveBlocker}=require('electron');
 global.__replayInstallLocalClient=async config=>{
-  if(process.platform!=='win32'||process.env.REPLAY_WINDOWS_NATIVE_CLIENT!=='1')throw Error('Native client transport is Windows-only and must be explicitly enabled');
+  const allowed=(process.platform==='win32'&&process.env.REPLAY_WINDOWS_NATIVE_CLIENT==='1')||process.env.REPLAY_NATIVE_CLIENT==='1';
+  if(!allowed)throw Error('Native client transport must be explicitly enabled');
   if(global.__replayLocalClientStore)throw Error('Local client transport already installed');
   const {installElectronClient}=await import('../offline/electron-client.mjs');
   global.__replayLocalClientStore=await installElectronClient(require('electron').session.defaultSession,config);

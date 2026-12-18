@@ -3,12 +3,14 @@
 // #majorshouts FINISH!/GAME!/VICTORY/DEFEAT, #scoreslide, #victory, #leagueoverlay)
 // across parallel offscreen transparent BrowserWindows and writes cropped
 // premultiplied RGBA clips for zero-stall GPU upload on the main renderer.
-const { app, BrowserWindow, protocol } = require('electron');
+const { app, BrowserWindow, protocol, powerSaveBlocker } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 
 if (process.argv.includes('--software')) app.disableHardwareAcceleration();
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'replay-dom-overlay-')));
 
 const configPath = process.env.REPLAY_DOM_OVERLAY_CONFIG || process.argv[2];
 if (!configPath) {
@@ -28,9 +30,12 @@ const {
   concurrency = 4,
 } = config;
 
-// Keep worker lightweight and hidden
+// Keep worker lightweight, hidden, and unthrottled under heavy CPU export load
 app.dock?.hide?.();
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 function bgraToRgbaInPlace(buf) {
   const u32 = new Uint32Array(buf.buffer, buf.byteOffset, buf.byteLength >>> 2);
@@ -181,8 +186,9 @@ async function writeClip(name, rect, frameMap, uniqueBuffers) {
   const jsonPath = path.join(outputDir, `${name}.json`);
   const handle = await fsp.open(rgbaPath, 'w');
   try {
-    for (const buf of uniqueBuffers) {
-      await handle.write(buf);
+    for (let i = 0; i < uniqueBuffers.length; i += 8) {
+      const slice = uniqueBuffers.slice(i, i + 8);
+      await handle.write(slice.length === 1 ? slice[0] : Buffer.concat(slice));
     }
   } finally {
     await handle.close();
@@ -354,7 +360,7 @@ async function renderJob(win, job) {
       for (const a of document.getAnimations()) { a.pause(); a.currentTime = 0; }
     })(${JSON.stringify(job)})`);
     const rect = job.type === 'shout_full'
-      ? { x: 0, y: 0, w: width, h: height }
+      ? clampRect({ x: 0, y: Math.floor(height * 0.25), w: width, h: Math.ceil(height * 0.50) })
       : await (async () => {
           const raw = await win.webContents.executeJavaScript(`(() => {
             const d = document.querySelector('#majorshouts .shout');
@@ -570,6 +576,7 @@ async function renderJob(win, job) {
 }
 
 app.whenReady().then(async () => {
+  powerSaveBlocker.start('prevent-app-suspension');
   await fsp.mkdir(outputDir, { recursive: true });
   const manifest = JSON.parse(fs.readFileSync(path.join(clientDirectory, 'manifest.json'), 'utf8'));
   const byPath = new Map();
@@ -610,7 +617,26 @@ app.whenReady().then(async () => {
     return new Response(readCached(entry), { headers: { 'content-type': entry.type } });
   });
 
-  const jobs = buildJobs();
+  const allJobs = buildJobs();
+  const shardCount = Number.isInteger(config.shardCount) && config.shardCount > 1 ? config.shardCount : 1;
+  const shardIndex = Number.isInteger(config.shardIndex) && config.shardIndex >= 0 ? config.shardIndex : 0;
+  // Order clips by when render workers need them:
+  // 1) tiny frame-0/intro clips (league_watermark, referee_r*, mission)
+  // 2) finish + scoreslide_r* (distributed evenly across shards)
+  // 3) game + match_end (only needed at the end of the final round)
+  const prio = j => {
+    if (j.type === 'league_watermark' || j.type === 'referee' || j.type === 'mission') return 0;
+    if (j.name === 'finish') return 1;
+    if (j.type === 'scoreslide') return 2;
+    return 3;
+  };
+  const orderedJobs = [...allJobs].sort((a, b) => prio(a) - prio(b));
+  const jobs = shardCount > 1 ? orderedJobs.filter((_, idx) => idx % shardCount === shardIndex) : allJobs;
+  if (!jobs.length) {
+    if (process.connected) process.send({ type: 'all-done', clips: 0 });
+    app.quit();
+    return;
+  }
   const workerCount = Math.max(1, Math.min(concurrency, jobs.length));
   const windows = await Promise.all(Array.from({ length: workerCount }, async () => {
     const win = new BrowserWindow({

@@ -48,7 +48,7 @@ static void GPUWork(GPUState*s){
       }
       if(s->queue.empty()&&s->stopping)break;
       if(s->queue.empty())continue;
-      job=std::move(s->queue.front());s->queuedBytes-=job.bytes.size();s->queue.pop_front();
+      job=std::move(s->queue.front());s->queuedBytes-=job.bytes.size();s->queue.pop_front();s->changed.notify_all();
       if(!attached){if(!GPUCurrent(s,true))s->error="Cannot bind worker GL context";else attached=true;}
       failed=!s->error.empty();
     }
@@ -66,8 +66,10 @@ static void GPUWork(GPUState*s){
   s->cpuUs=GPUCPUTime(ownThread)-cpuStart;mach_port_deallocate(mach_task_self(),ownThread);
 }
 static bool QueueGPU(GPUJob job){
-  auto s=gpuThread;if(!s)return false;std::lock_guard<std::mutex>lock(s->mutex);
-  if(!s->error.empty()||s->stopping||s->queue.size()>=256||s->queuedBytes+job.bytes.size()>67108864)return false;
+  auto s=gpuThread;if(!s)return false;std::unique_lock<std::mutex>lock(s->mutex);
+  constexpr size_t kMaxQueueBytes=134217728;
+  s->changed.wait(lock,[&]{return !s->error.empty()||s->stopping||s->queue.empty()||(s->queue.size()<256&&s->queuedBytes+job.bytes.size()<=kMaxQueueBytes);});
+  if(!s->error.empty()||s->stopping)return false;
   if(s->mainAttached){if(!CaptureGPU(s)){s->error="Cannot transfer main GL context";return false;}s->mainAttached=false;}
   s->paused=false;s->ack=false;s->queuedBytes+=job.bytes.size();s->queue.push_back(std::move(job));s->changed.notify_all();return true;
 }

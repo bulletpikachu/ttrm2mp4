@@ -48,5 +48,60 @@ static napi_value Interleave(napi_env env,napi_callback_info info){
   for(int64_t i=first;i<last;i++){out[(i-first)*2]=left[i];out[(i-first)*2+1]=right[i];}
   return result;
 }
-static napi_value Init(napi_env e,napi_value exports){for(auto item:{std::pair<const char*,napi_callback>{"mix",Mix},{"interleave",Interleave}}){napi_value fn;napi_create_function(e,item.first,NAPI_AUTO_LENGTH,item.second,nullptr,&fn);napi_set_named_property(e,exports,item.first,fn);}return exports;}
+struct BgmTrack {float*left;float*right;size_t length;int64_t startSample,fadeStartSample,fadeEndSample;bool loop;double loopStart,loopEnd,gain;};
+static napi_value MixBgm(napi_env env,napi_callback_info info){
+  size_t argc=1;napi_value args[1];napi_get_cb_info(env,info,&argc,args,nullptr,nullptr);if(argc!=1){napi_throw_error(env,nullptr,"Expected BGM mixer settings");return nullptr;}
+  auto settings=args[0];size_t targetLen=0;float*target=Samples(env,Get(env,settings,"target"),&targetLen);
+  if(!target||(targetLen&1)){napi_throw_error(env,nullptr,"Invalid interleaved target buffer");return nullptr;}
+  const int64_t frameCount=(int64_t)(targetLen/2);
+  const int64_t globalStart=(int64_t)Number(env,settings,"globalStartSample");
+  const double sampleRate=Number(env,settings,"sampleRate");
+  if(sampleRate<=0||!std::isfinite(sampleRate)){napi_throw_error(env,nullptr,"Invalid sample rate");return nullptr;}
+  auto list=Get(env,settings,"tracks");uint32_t count=0;napi_get_array_length(env,list,&count);
+  std::vector<BgmTrack>tracks;tracks.reserve(count);
+  for(uint32_t i=0;i<count;i++){
+    napi_value item;napi_get_element(env,list,i,&item);BgmTrack t;size_t other=0;
+    t.left=Samples(env,Get(env,item,"left"),&t.length);t.right=Samples(env,Get(env,item,"right"),&other);
+    t.startSample=(int64_t)Number(env,item,"startSample");
+    t.fadeStartSample=(int64_t)Number(env,item,"fadeStartSample");
+    t.fadeEndSample=(int64_t)Number(env,item,"fadeEndSample");
+    bool loop=false;napi_get_value_bool(env,Get(env,item,"loop"),&loop);t.loop=loop;
+    t.loopStart=Number(env,item,"loopStart");t.loopEnd=Number(env,item,"loopEnd");
+    t.gain=Number(env,item,"gain");
+    if(!t.left||!t.right||other!=t.length||t.length<1||!std::isfinite(t.gain)){napi_throw_error(env,nullptr,"Invalid BGM track");return nullptr;}
+    tracks.push_back(t);
+  }
+  int threads=std::min<int64_t>(8,std::max<int64_t>(1,(frameCount+47999)/48000));
+  std::vector<std::thread>workers;
+  for(int worker=0;worker<threads;worker++)workers.emplace_back([&,worker]{
+    const int64_t segFirst=frameCount*worker/threads,segLast=frameCount*(worker+1)/threads;
+    for(const auto&t:tracks){
+      const int64_t lo=std::max(segFirst,t.startSample-globalStart);
+      const int64_t hi=std::min(segLast,t.fadeEndSample-globalStart);
+      if(lo>=hi)continue;
+      const double ls=t.loopStart*sampleRate;
+      const double le=t.loopEnd>t.loopStart?t.loopEnd*sampleRate:(double)t.length;
+      const double span=le-ls;
+      const double fadeSpan=(double)(t.fadeEndSample-t.fadeStartSample);
+      for(int64_t i=lo;i<hi;i++){
+        const int64_t g=globalStart+i;
+        double pos=(double)(g-t.startSample);
+        if(t.loop&&span>0.0&&pos>=le)pos=ls+std::fmod(pos-ls,span);
+        const int64_t idx=(int64_t)std::floor(pos);
+        if(idx<0||idx>=(int64_t)t.length)continue;
+        const int64_t idx1=idx+1<(int64_t)t.length?idx+1:idx;
+        const double frac=pos-(double)idx;
+        const double l=(double)t.left[idx]+((double)t.left[idx1]-(double)t.left[idx])*frac;
+        const double r=(double)t.right[idx]+((double)t.right[idx1]-(double)t.right[idx])*frac;
+        double env=1.0;
+        if(g>=t.fadeStartSample&&fadeSpan>0.0)env=std::pow(0.01,(double)(g-t.fadeStartSample)/fadeSpan);
+        target[i*2]=(float)((double)target[i*2]+l*t.gain*env);
+        target[i*2+1]=(float)((double)target[i*2+1]+r*t.gain*env);
+      }
+    }
+  });
+  for(auto&worker:workers)worker.join();
+  napi_value out;napi_get_undefined(env,&out);return out;
+}
+static napi_value Init(napi_env e,napi_value exports){for(auto item:{std::pair<const char*,napi_callback>{"mix",Mix},{"interleave",Interleave},{"mixBgm",MixBgm}}){napi_value fn;napi_create_function(e,item.first,NAPI_AUTO_LENGTH,item.second,nullptr,&fn);napi_set_named_property(e,exports,item.first,fn);}return exports;}
 NAPI_MODULE(NODE_GYP_MODULE_NAME,Init)

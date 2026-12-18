@@ -1,4 +1,4 @@
-window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSeconds, roundCount, roundNumbers, singleplayer = false, quickplayExtras = false, liveVersus = false, queue = 8, encoderMode = "hardware", latencyMode = "quality", encoderRate = null, selectedRounds = null, deterministic = false,qualityInterval=2,roundFrameLimits=[],stopAfterSelected=false,videoOnlyWorker=false,frameWindow=null }) {
+window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSeconds, roundCount, roundNumbers, singleplayer = false, quickplayExtras = false, liveVersus = false, shardSfxOnly = false, queue = 8, encoderMode = "hardware", latencyMode = "quality", encoderRate = null, selectedRounds = null, deterministic = false,qualityInterval=2,roundFrameLimits=[],stopAfterSelected=false,videoOnlyWorker=false,frameWindow=null }) {
   const native = window.__native;
   const soloGames = singleplayer ? [native.soloReplay] : null;
   const microtaskQueue=typeof process!=='undefined'&&process.env.REPLAY_MICROTASK_QUEUE==='1';
@@ -106,6 +106,18 @@ window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSe
     if(videoOnlyWorker){
       window.__endDirectRound?.();
       await window.__finishRound({round:activeRound,startFrame:roundStart,endFrame:count,fps,sampleRate:native.audio._context.sampleRate,partial,audioFromLeader:true,...(frameWindow?{fragment:true}:{})});
+      timings.roundHostCommit+=wallNow()-phase;return;
+    }
+    if(shardSfxOnly){
+      const sampleRate=native.audio._context.sampleRate;
+      const first=Math.round(roundStart/fps*sampleRate),last=Math.round(count/fps*sampleRate);
+      const channels=[new Float32Array(last),new Float32Array(last)];
+      const silent={sampleRate,length:last,getChannelData:c=>channels[c]};
+      mixEffects(silent,first,last);
+      await writeAudio(silent,first,last,window.__writeRoundAudio);
+      timings.roundMixWrite+=wallNow()-phase;phase=wallNow();
+      window.__endDirectRound?.();
+      await window.__finishRound({round:activeRound,startFrame:roundStart,endFrame:count,fps,sampleRate,partial,sfxOnly:true});
       timings.roundHostCommit+=wallNow()-phase;return;
     }
     // Once simulation ends the original graph is complete. Render it once,
@@ -230,7 +242,7 @@ window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSe
   if (failure) throw failure;
   if (!finished && !completedPrefix && !completedFrameWindow && !limitSeconds) throw Error('Native replay did not finish within the export frame limit.');
   let sampleRate,samples,audioPCMHash=null;
-  if(videoOnlyWorker){sampleRate=native.audio._context.sampleRate;samples=Math.round(count/fps*sampleRate);}
+  if(videoOnlyWorker||shardSfxOnly){sampleRate=native.audio._context.sampleRate;samples=Math.round(count/fps*sampleRate);}
   else{
     await window.__renderProgress({stage:'audio rendering started'});
     const audio = completedMasterAudio||await (completedPrefix?native.audio._context.__renderPrefix(count/fps):native.audio._context.startRendering());
@@ -241,5 +253,5 @@ window.__exportMovie = async function ({ fps, width, height, limitSeconds, maxSe
     await writeAudio(audio,0,samples,window.__writeAudio);
     await window.__renderProgress({stage:'audio transfer complete'});audioPCMHash=window.__nativePCMHash?.();
   }
-  return { rawEncoder:!!rawEncoder,videoEncoding,audioOnly,audioOnlyParticleUpdates:window.__audioOnlyParticleStats,finalAudioReuse:!!completedMasterAudio,roundAudioOverlap, timings, encoderRate, latencyMode, encoderMode, queue, count, encodedCount, timelineRounds, selectedRounds, completedPrefix, completedFrameWindow, frameWindow, warmups:[...warmups.values()], deterministic,simulationMicrotaskCheckpoint:deterministic?16:0,microtaskQueue,fastYield:window.__timeline.fastYield, audioPCMHash, videoOnlyWorker, audioGraph:window.__traceAudioGraph?native.audio._context.__describeGraph():undefined, duration: count / fps, sampleRate, samples, finished };
+  return { rawEncoder:!!rawEncoder,videoEncoding,audioOnly,audioOnlyParticleUpdates:window.__audioOnlyParticleStats,finalAudioReuse:!!completedMasterAudio,roundAudioOverlap, timings, encoderRate, latencyMode, encoderMode, queue, count, encodedCount, timelineRounds, selectedRounds, completedPrefix, completedFrameWindow, frameWindow, warmups:[...warmups.values()], deterministic,simulationMicrotaskCheckpoint:deterministic?16:0,microtaskQueue,fastYield:window.__timeline.fastYield, audioPCMHash, videoOnlyWorker, shardSfxOnly, shardBgmEvents:window.__shardBgmEvents||[], audioGraph:window.__traceAudioGraph?native.audio._context.__describeGraph():undefined, duration: count / fps, sampleRate, samples, finished };
 };

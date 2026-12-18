@@ -9,7 +9,8 @@ window.__createRawEncoder = ({width,height,fps}) => {
   const surfaceCount=Number(process.env.REPLAY_SURFACES||32);
   const directTexture=process.env.REPLAY_DIRECT_TEXTURE==='1';
   const implicitResolveRequested=process.env.REPLAY_IMPLICIT_RESOLVE==='1';
-  const packedNV12=process.env.REPLAY_PACKED_NV12==='1'&&width%4===0;
+  const useVT=process.env.REPLAY_VT_ENCODER==='1';
+  const packedNV12=!useVT&&process.env.REPLAY_PACKED_NV12==='1'&&width%4===0;
   if(packedNV12&&process.env.REPLAY_CENTRAL_ENCODER)throw Error('Packed NV12 requires the local native encoder');
   const codecWorkerQos=process.env.REPLAY_CODEC_WORKER_QOS||null;
   if(codecWorkerQos&&!['interactive','initiated'].includes(codecWorkerQos))throw Error('REPLAY_CODEC_WORKER_QOS must be interactive or initiated');
@@ -18,7 +19,7 @@ window.__createRawEncoder = ({width,height,fps}) => {
   if(!Number.isInteger(gpuBatch)||gpuBatch<1||gpuBatch>16)throw Error('REPLAY_GPU_BATCH must be an integer between 1 and 16');
   if(!Number.isInteger(surfaceCount)||surfaceCount<16||surfaceCount>96)throw Error('REPLAY_SURFACES must be an integer between 16 and 96');
   const bridge=require(options.directory+'/angle-surface.node');
-  const encoder=process.env.REPLAY_CENTRAL_ENCODER?window.__createCentralEncoder(options):require(options.directory+'/x264-surface-encoder.node');
+  const encoder=useVT?require(options.directory+'/vt-surface-encoder.node'):process.env.REPLAY_CENTRAL_ENCODER?window.__createCentralEncoder(options):require(options.directory+'/x264-surface-encoder.node');
   const fs=require('node:fs');
   window.__installNativeAudio(options);
   const planes=options.qualitySamples?require(options.directory+'/surface-planes.node'):null;

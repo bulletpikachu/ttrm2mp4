@@ -82,6 +82,7 @@ static napi_value Open(napi_env env,napi_callback_info info){
   if(const char*value=getenv("REPLAY_ENCODER_QOS");value&&strcmp(value,"1")==0)s->requestedQos=pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED,0);
   if(s->width<=0||s->height<=0||s->fps<=0){delete s;return Fail(env,"Invalid encoder size or fps");}
   size_t length=0;napi_get_value_string_utf8(env,a[4],nullptr,0,&length);std::vector<char>path(length+1);napi_get_value_string_utf8(env,a[4],path.data(),path.size(),&length);s->file=fopen(path.data(),"wb");if(!s->file){delete s;return Fail(env,"Cannot open output file");}
+  setvbuf(s->file,nullptr,_IOFBF,1<<20);
   x264_param_t param;x264_param_default_preset(&param,"ultrafast",nullptr);param.i_width=s->width;param.i_height=s->height;param.i_csp=X264_CSP_NV12;param.i_fps_num=s->fps;param.i_fps_den=1;param.i_timebase_num=1;param.i_timebase_den=s->fps;param.b_vfr_input=0;param.i_threads=4;
   if(const char*value=getenv("REPLAY_X264_THREADS")){int n=atoi(value);if(n>=1&&n<=32)param.i_threads=n;}
   if(const char*value=getenv("REPLAY_X264_SLICED"))param.b_sliced_threads=strcmp(value,"1")==0;

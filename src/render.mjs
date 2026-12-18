@@ -85,6 +85,10 @@ async function main() {
     client: { type: 'string', default: defaultClientDirectory }, chrome: { type: 'string' }, headed: { type: 'boolean' },
     'worker-rounds':{type:'string'}, 'worker-audio':{type:'string'}, 'worker-video-dir':{type:'string'},
     'worker-frames':{type:'string'},
+    'shard-mode':{type:'boolean'},
+    'shard-sfx-only':{type:'boolean'},
+    'shard-preload-bgm':{type:'boolean'},
+    'overlay-dir':{type:'string'},
     report:{type:'boolean'},
     deterministic:{type:'boolean'},
     threads:{type:'string'},
@@ -125,7 +129,7 @@ async function main() {
   if(options['render-side']&&(!options['native-encoder']||!['left','right'].includes(options['render-side'])))throw Error('render-side is a native-encoder diagnostic: left or right');
   if(options['worker-rounds']!==undefined&&(!cpuEncoder||!options['export-rounds']||options.round||options.duration))throw Error('worker-rounds requires a native CPU encoder and export-rounds for the entire timeline');
   if(options['worker-audio']&&options['worker-rounds']===undefined)throw Error('worker-audio is an internal selective-worker option');
-  if(options['worker-video-dir']&&options['worker-rounds']===undefined)throw Error('worker-video-dir is an internal selective-worker option');
+  if(options['worker-video-dir']&&options['worker-rounds']===undefined&&!options['shard-mode'])throw Error('worker-video-dir is an internal selective-worker option');
   if(!['rgba','nv12'].includes(options['raw-format']))throw Error('raw-format must be rgba or nv12');
   if(options['surface-stream']&&options['surface-encoder']!=='cpu')throw Error('surface-stream requires surface-encoder cpu');
   if(options['surface-stream']&&(options['surface-reference']||options['quality-samples']))throw Error('Surface streaming does not yet support reference encoding or quality samples');
@@ -161,6 +165,12 @@ async function main() {
   }
   const liveVersusMeta = liveVersus ? buildLiveVersusMeta(replay, sourceRounds, roundNumbers) : null;
   let liveVersusBattleSong = null;
+  const shardMode = !!options['shard-mode'];
+  const shardSfxOnly = !!options['shard-sfx-only'];
+  const shardPreloadBgm = !!options['shard-preload-bgm'];
+  const externalOverlayDir = options['overlay-dir'] ? path.resolve(options['overlay-dir']) : null;
+  const shardHasNextRound = shardMode && !singleplayer && (roundNumbers ? roundNumbers[roundNumbers.length - 1] < sourceRoundCount : false);
+  const shardStartsMidMatch = shardMode && !singleplayer && (roundNumbers ? roundNumbers[0] > 1 : false);
   const selectedRounds=options['worker-rounds']===undefined?null:options['worker-rounds']==='none'?[]:options['worker-rounds'].split(',').map(value=>number(value,'worker round',rounds.length));
   const videoOnlyWorker=windowsEncoder&&process.env.REPLAY_WORKER_VIDEO_ONLY==='1';
   if(videoOnlyWorker&&(!selectedRounds?.length||!options['worker-video-dir']||options['worker-audio']))throw Error('Video-only workers require selected rounds, shared video storage, and a separate audio leader');
@@ -193,8 +203,8 @@ async function main() {
     if(!options.overwrite){try{await access(reference);throw Error('Reference output exists: '+reference)}catch(e){if(e.code!=='ENOENT')throw e}}
     await mkdir(path.dirname(reference),{recursive:true});
   }
-  const exportRounds=!!options['export-rounds']&&(selectedRounds!==null||(!round&&rounds.length>1));
-  const streamMux=exportRounds&&selectedRounds===null&&process.env.REPLAY_STREAM_MUX==='1';
+  const exportRounds=!!options['export-rounds']&&(selectedRounds!==null||shardMode||(!round&&rounds.length>1));
+  const streamMux=exportRounds&&selectedRounds===null&&!shardSfxOnly&&process.env.REPLAY_STREAM_MUX==='1';
   const roundsDirectory=output.replace(/\.mp4$/i,'-rounds');
   if(exportRounds&&!options.overwrite){try{await access(roundsDirectory);throw Error('Round output directory exists: '+roundsDirectory)}catch(e){if(e.code!=='ENOENT')throw e}}
   const directory = path.resolve(options.client);
@@ -241,7 +251,7 @@ async function main() {
   // Completed outputs are published atomically, including across volumes.
   const temp = await mkdtemp(path.join(tmpdir(), 'replay-render-'));
   let browser, video, audio, electronApp, roundVideo, roundAudio,continuousAudio,continuousMux,page,domOverlayWorker;
-  const overlayDir = liveVersus ? path.join(temp, 'dom-overlays') : null;
+  const overlayDir = liveVersus ? (externalOverlayDir || path.join(temp, 'dom-overlays')) : null;
   const readyClips = new Set(), clipWaiters = new Map();
   let domOverlayError = null;
   function stopDomOverlayWorker() {
@@ -258,6 +268,12 @@ async function main() {
     if (readyClips.has(name)) return;
     const jsonPath = path.join(overlayDir, `${name}.json`);
     try { await access(jsonPath); readyClips.add(name); return; } catch {}
+    if (externalOverlayDir) {
+      for (;;) {
+        try { await access(jsonPath); readyClips.add(name); return; } catch {}
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    }
     if (domOverlayError) throw domOverlayError;
     await new Promise((resolve, reject) => {
       let list = clipWaiters.get(name);
@@ -321,7 +337,7 @@ async function main() {
   const interrupt = () => { stopDomOverlayWorker(); browser?.close().catch(() => {});electronApp?.process().kill('SIGTERM'); };
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
   try {
-    if (liveVersus && selectedRounds?.length !== 0) {
+    if (liveVersus && !externalOverlayDir && selectedRounds?.length !== 0) {
       const is = width - 60, as = height - 60;
       const ds = (is / Math.max(1, as)) < 2 ? is : 2 * as;
       const cssR = (ds / 1600) * (appearance?.video?.zoom || 1);
@@ -342,7 +358,7 @@ async function main() {
     mark('launched');
     const context = electronApp ? electronApp.context() : await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'America/Los_Angeles' });
     const audioOnlyParticles=windowsEncoder&&selectedRounds?.length===0&&process.env.REPLAY_WINDOWS_AUDIO_PARTICLES==='1';
-    const nativeClient=windowsEncoder&&process.env.REPLAY_WINDOWS_NATIVE_CLIENT==='1';
+    const nativeClient=(windowsEncoder&&process.env.REPLAY_WINDOWS_NATIVE_CLIENT==='1')||(options.engine==='electron'&&process.env.REPLAY_NATIVE_CLIENT==='1');
     const cache = await attachLocalClient(context, directory,{audioOnlyParticles,appearance,appearanceFile:options.appearance&&path.resolve(options.appearance)},nativeClient?electronApp:null);
     if (liveVersus && !electronApp) {
       await context.route('https://tetr.io/__overlay_clips__/*', async route => {
@@ -355,7 +371,7 @@ async function main() {
         }
       });
     }
-    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__quickplayExtras=${quickplayExtras};window.__liveVersus=${liveVersus};window.__liveVersusBattleSong=${JSON.stringify(liveVersusBattleSong)};window.__replaySeed=${replayInput.seed};window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
+    await context.addInitScript({ content: `localStorage.setItem("feecofScore","1500000");window.__offlineMode=true;window.__quickplayExtras=${quickplayExtras};window.__liveVersus=${liveVersus};window.__liveVersusBattleSong=${JSON.stringify(liveVersusBattleSong)};window.__shardSfxOnly=${shardSfxOnly};window.__shardHasNextRound=${shardHasNextRound};window.__replaySeed=${replayInput.seed};window.__audioLength=${Math.min(limitSeconds || maxSeconds, maxSeconds) + 5};` });
     if(deterministic)await context.addInitScript({path:path.join(here,'offline/deterministic.js')});
     if(process.env.REPLAY_GL_BATCH==='1'){
       if(!options['native-encoder']&&!windowsEncoder)throw Error('REPLAY_GL_BATCH requires a native encoder');
@@ -379,7 +395,7 @@ async function main() {
     mark('pageLoaded');
     await Promise.race([page.waitForFunction(()=>window.__native||window.__offlineEntryBound),startupFailure]);
     if(!await page.evaluate(()=>!!window.__native))await page.evaluate(()=>document.getElementById('entry_button').click());
-    if(process.env.REPLAY_EARLY_MUSIC==='1'){
+    if(process.env.REPLAY_EARLY_MUSIC==='1'&&(!shardSfxOnly||shardPreloadBgm)){
       await Promise.race([page.waitForFunction(()=>window.__native&&window.opusResult),startupFailure]);
       await page.evaluate(({extras,battleSong,isLeague})=>{
         const tasks=[];
@@ -418,7 +434,8 @@ async function main() {
     });
     const startSelector = await Promise.race([importReplay(page,replayInput),startupFailure]);
     mark('replayImported');
-    await page.evaluate(async({extras,battleSong,isLeague})=>{
+    await page.evaluate(async({extras,battleSong,isLeague,skipMusic})=>{
+      if(skipMusic)return;
       // Decode music before advancing virtual time. File prefetch alone leaves
       // native decode completion and normalization gain dependent on CPU speed.
       if(window.__offlineEarlyMusic)await window.__offlineEarlyMusic;
@@ -429,7 +446,7 @@ async function main() {
       }
       else await __native.audio.BgmPreloadDecoded('shiroi-hyoutan');
       while(window.__offlineBgmJobs?.size)await Promise.all([...window.__offlineBgmJobs]);
-    },{extras:quickplayExtras,battleSong:liveVersusBattleSong,isLeague:!!liveVersusMeta?.isLeague});
+    },{extras:quickplayExtras,battleSong:liveVersusBattleSong,isLeague:!!liveVersusMeta?.isLeague,skipMusic:shardSfxOnly&&!shardPreloadBgm});
     mark('musicDecoded');
     if(process.env.REPLAY_WAIT_TEXTURES==='1'){
       await page.evaluate(async()=>{
@@ -440,17 +457,20 @@ async function main() {
     }
     if (liveVersus) {
       await page.addScriptTag({ path: path.join(here, 'offline/versus-hud.js') });
-      await page.evaluate(({ meta, overlayConfig }) => window.__installLiveVersusHUD(meta, overlayConfig), { meta: liveVersusMeta, overlayConfig: { dir: overlayDir, fps } });
+      await page.evaluate(({ meta, overlayConfig }) => window.__installLiveVersusHUD(meta, overlayConfig), { meta: liveVersusMeta, overlayConfig: { dir: overlayDir, fps, shared: !!externalOverlayDir } });
     }
-    await page.evaluate(async({ round,deterministic,singleplayer,startSelector,quickplayExtras,quickplayExpert }) => {
+    await page.evaluate(async({ round,deterministic,singleplayer,startSelector,quickplayExtras,quickplayExpert,shardStartsMidMatch }) => {
       window.__native.audio.BgmKill();
       window.__offlineSfx.length = 0;
+      if (window.__shardBgmEvents) window.__shardBgmEvents.length = 0;
+      if (shardStartsMidMatch) __native.hideMenus();
       window.__timeline.freeze({deterministic});
       if(deterministic)for(const ticker of new Set([__native.app.ticker,__native.pixi.Ticker.shared,__native.pixi.Ticker.system])){ticker.lastTime=__timeline.time;ticker._lastFrame=__timeline.time;}
       if(deterministic){
         // Finish the already-loaded menu's visual fade using virtual time;
         // real loading speed should not decide the first replay frame opacity.
-        for(let frame=0;frame<90;frame++){__timeline.step(1000/60);for(let settle=0;settle<16;settle++)await Promise.resolve()}
+        const warmupFrames = shardStartsMidMatch ? 1 : 90;
+        for(let frame=0;frame<warmupFrames;frame++){__timeline.step(1000/60);for(let settle=0;settle<16;settle++)await Promise.resolve()}
         if(typeof process!=='undefined'&&process.env.REPLAY_WAIT_TEXTURES==='1'){
           // Seed the export from a completed menu draw. A texture can be ready
           // before the real-time ticker has drawn it into the old MSAA buffer.
@@ -458,6 +478,7 @@ async function main() {
           window.__nativeWebGLContext?.(__native.app.view)?.finish();
         }
         __timeline.restartOrigin();__offlineSfx.length=0;
+        if (window.__shardBgmEvents) window.__shardBgmEvents.length = 0;
       }
       document.querySelectorAll(startSelector)[(round || 1) - 1].click();
       if (!singleplayer) document.getElementById(round ? 'replaytools_button_end' : 'replaytools_button_nextround').click();
@@ -508,7 +529,7 @@ async function main() {
           }
         };
       }
-    }, { round,deterministic,singleplayer,startSelector,quickplayExtras,quickplayExpert:replay?.gamemode==='zenithex' });
+    }, { round,deterministic,singleplayer,startSelector,quickplayExtras,quickplayExpert:replay?.gamemode==='zenithex',shardStartsMidMatch });
     const textureFailures = await page.evaluate(async () => {
       await document.fonts.ready;
       await window.__waitZenithExtras?.();
@@ -551,11 +572,12 @@ async function main() {
         }
         if(options['worker-video-dir']){
           const shared=path.resolve(options['worker-video-dir']);
-          await shareFile(stem+'.h264',path.join(shared,frameWindow?`fragment-${data.round}-${data.startFrame}-${data.endFrame}.h264`:`round-${data.round}.h264`));
-          if(!videoOnlyWorker)await shareFile(stem+'.f32',path.join(shared,`round-${data.round}.f32`));
+          const roundTag=shardMode?sourceRound:data.round;
+          await shareFile(stem+'.h264',path.join(shared,frameWindow?`fragment-${data.round}-${data.startFrame}-${data.endFrame}.h264`:`round-${roundTag}.h264`));
+          if(!videoOnlyWorker)await shareFile(stem+'.f32',path.join(shared,shardSfxOnly?`round-${roundTag}-sfx.f32`:`round-${roundTag}.f32`));
         }
-        const report={...data,pcmSha256,path:videoOnlyWorker?null:target,publishedSeconds:null};roundReports.push(report);
-        if(videoOnlyWorker){if(process.connected)process.send({type:frameWindow?'video-fragment':'video-round',report});return;}
+        const report={...data,sourceRound,pcmSha256,path:(videoOnlyWorker||shardSfxOnly)?null:target,publishedSeconds:null};roundReports.push(report);
+        if(videoOnlyWorker||shardSfxOnly){if(process.connected)process.send({type:shardSfxOnly?'shard-round':frameWindow?'video-fragment':'video-round',report});return;}
         const publication=(async()=>{
           await runEncoder(stem+'.h264',stem+'.f32',staged,fps,data.sampleRate,false,data.endFrame-data.startFrame);await publishFile(staged,target);
           report.publishedSeconds=(performance.now()-wallStart)/1000;
@@ -586,7 +608,7 @@ async function main() {
     if(cpuEncoder){
       await page.exposeBinding('__commitNativeSegment',async()=>{
         const source=path.join(temp,'native-segment.h264');
-        if(selectedRounds===null&&!streamMux)await video.write(await readFile(source));
+        if(selectedRounds===null&&!streamMux&&!shardSfxOnly)await video.write(await readFile(source));
         if(roundVideo){await roundVideo.close();roundVideo=null;await rename(source,path.join(temp,'round.h264'));}
       });
       await page.evaluate(settings=>window.__nativeEncoderOptions=settings,{output:path.join(temp,'native-segment.h264'),audio:path.join(temp,'audio.f32'),roundAudio:path.join(temp,'round.f32'),qualitySamples:options['quality-samples']?path.resolve(options['quality-samples']):null,qualityInputsOnly:!!options['quality-inputs-only'],overwrite:!!options.overwrite,directory:path.join(here,'experimental/native'),angle:angleLibrary,windowsCodec:windowsEncoder?path.resolve(here,'../.native-deps/windows-gpu/windows-encoder.node'):null});
@@ -611,7 +633,18 @@ async function main() {
     const exportStart = performance.now();
     mark('exportStarted');
     if(options['native-webgl'])await page.evaluate(()=>{window.__exportCPUStart=process.cpuUsage()});
-    const result = await page.evaluate(options => __exportMovie(options), { fps, width, height, limitSeconds, maxSeconds, roundCount: sourceRoundCount, roundNumbers, singleplayer, quickplayExtras, liveVersus, queue, encoderMode: options.encoder, latencyMode: options.latency, encoderRate, selectedRounds, deterministic,qualityInterval,videoOnlyWorker,frameWindow,stopAfterSelected:windowsEncoder&&process.env.REPLAY_WORKER_PREFIX==='1',roundFrameLimits });
+    const result = await page.evaluate(options => __exportMovie(options), { fps, width, height, limitSeconds, maxSeconds, roundCount: sourceRoundCount, roundNumbers, singleplayer, quickplayExtras, liveVersus, shardSfxOnly, queue, encoderMode: options.encoder, latencyMode: options.latency, encoderRate, selectedRounds, deterministic,qualityInterval,videoOnlyWorker,frameWindow,stopAfterSelected:windowsEncoder&&process.env.REPLAY_WORKER_PREFIX==='1',roundFrameLimits });
+    if (shardPreloadBgm) {
+      result.shardBgmMetadata = await page.evaluate(({ battleSong, isLeague }) => {
+        const names = [battleSong || 'shiroi-hyoutan', ...(isLeague ? ['asayake-no-taiyou', 'in-sorrow-and-pains'] : [])];
+        const songs = {};
+        for (const name of names) {
+          const info = window.__native.bgmCatalog?.[name];
+          if (info) songs[name] = { loop: !!info.loop, loopStart: info.loopStart || 0, loopEnd: info.loopEnd || 0, normalizeDb: info.normalizeDb || 0 };
+        }
+        return { volume: window.__native.settings?.volume?.music ?? 1, electronVersion: process.versions.electron, sampleRate: window.__native.audio._context.sampleRate, songs };
+      }, { battleSong: liveVersusBattleSong, isLeague: !!liveVersusMeta?.isLeague });
+    }
     result.graphicsPreset=await page.evaluate(()=>window.__native.settings.video.graphics);
     if (appearance) {
       result.appearance={
@@ -638,10 +671,10 @@ async function main() {
     if (profiler) { const {profile} = await profiler.send("Profiler.stop"); await writeFile(path.resolve(options.profile), JSON.stringify(profile)); }
     await video.close();video = null;await audio.close();audio = null;
     const audioHash=createHash('sha256');let audioBytes=0;for await(const bytes of createReadStream(path.join(temp,'audio.f32'))){audioHash.update(bytes);audioBytes+=bytes.length;}
-    const audioPCMHash=videoOnlyWorker?null:audioHash.digest('hex');if(videoOnlyWorker&&audioBytes)throw Error('Video-only worker unexpectedly wrote master audio');if(result.audioPCMHash&&result.audioPCMHash!==audioPCMHash)throw Error('Written PCM differs from the native mixer output');result.audioPCMHash=audioPCMHash;
+    const audioPCMHash=(videoOnlyWorker||shardSfxOnly)?null:audioHash.digest('hex');if((videoOnlyWorker||shardSfxOnly)&&audioBytes)throw Error('Worker unexpectedly wrote master audio');if(result.audioPCMHash&&result.audioPCMHash!==audioPCMHash)throw Error('Written PCM differs from the native mixer output');result.audioPCMHash=audioPCMHash;
     if(continuousAudio)result.continuousAudio=await continuousAudio.finish(audioPCMHash,result.samples*8);
     if(continuousMux)result.continuousMux=await continuousMux.finish(audioPCMHash,result.samples*8,result.count);
-    if(exportRounds&&!videoOnlyWorker){
+    if(exportRounds&&!videoOnlyWorker&&!shardSfxOnly){
       const pcm=await open(path.join(temp,'audio.f32'),'r');
       try{
         const bytes=Buffer.alloc(262144);
@@ -672,21 +705,21 @@ async function main() {
     await closeElectron();
     await browser?.close();browser = null;
     mark('browserClosed');
-    if(selectedRounds===null){
+    if(selectedRounds===null&&!shardSfxOnly){
       if(!continuousMux)await runEncoder(path.join(temp, 'video.h264'), path.join(temp,continuousAudio?'master.m4a':'audio.f32'), path.join(temp, 'movie.mp4'), fps, result.sampleRate,!!continuousAudio,result.count);
       await checkOutput();await publishFile(path.join(temp, 'movie.mp4'), output);
     }
     if(options['worker-audio']&&!audioSourcePublished)await publishFile(path.join(temp,'audio.f32'),path.resolve(options['worker-audio']));
     const elapsedSeconds = (performance.now() - wallStart) / 1000;
-    const report = { input, output:selectedRounds===null?output:null, workerAudio:options['worker-audio']?path.resolve(options['worker-audio']):null, clientVersion: cache.manifest.hardVersion, networkingDisabled: true, width, height, fps, rounds:roundReports, ...result, renderSeconds, elapsedSeconds, hostTimings, speedup: result.duration / elapsedSeconds, renderSpeedup: result.duration / renderSeconds, missingAssets, clientErrors };
+    const report = { input, output:(selectedRounds===null&&!shardSfxOnly)?output:null, workerAudio:options['worker-audio']?path.resolve(options['worker-audio']):null, clientVersion: cache.manifest.hardVersion, networkingDisabled: true, width, height, fps, rounds:roundReports, ...result, renderSeconds, elapsedSeconds, hostTimings, speedup: result.duration / elapsedSeconds, renderSpeedup: result.duration / renderSeconds, missingAssets, clientErrors };
     report.localClientTransport=cache.transport;
     if(roundNumbers)report.sourceRounds=roundNumbers;
     if(reportFile)await writeFile(reportFile, JSON.stringify(report, null, 2) + '\n');
     if(process.connected&&process.env.REPLAY_WORKER_RESULT==='1'){
       await new Promise((resolve,reject)=>process.send({type:'render-result',report},error=>error?reject(error):resolve()));
     }
-    if(selectedRounds===null)emitRenderEvent('completed',reportFile?{output,report:reportFile}:{output});
-    if(selectedRounds!==null)console.log(`Worker finished ${result.duration.toFixed(2)}s timeline and ${result.encodedCount} selected frames in ${elapsedSeconds.toFixed(2)}s. No full video was produced by this worker.`);
+    if(selectedRounds===null&&!shardSfxOnly)emitRenderEvent('completed',reportFile?{output,report:reportFile}:{output});
+    if(selectedRounds!==null||shardSfxOnly)console.log(`Worker finished ${result.duration.toFixed(2)}s timeline and ${result.encodedCount} selected frames in ${elapsedSeconds.toFixed(2)}s. No full video was produced by this worker.`);
     else console.log(`Saved ${output}${options['render-side']?' (diagnostic partial-board output; not a complete game export)':''}\n${result.duration.toFixed(2)}s video in ${elapsedSeconds.toFixed(2)}s total (${report.speedup.toFixed(2)}× real time; rendering ${report.renderSpeedup.toFixed(2)}×).`);
   } finally {
     stopDomOverlayWorker();
