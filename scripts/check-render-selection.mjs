@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {resourceDefaults,extractOptions,positiveInteger,selectBackend,probeWorkerCount,windowsFastEnvironment} from '../src/offline/render-policy.mjs';
+import {resourceDefaults,macParallelPlan,extractOptions,positiveInteger,selectBackend,probeWorkerCount,windowsFastEnvironment} from '../src/offline/render-policy.mjs';
 const env=windowsFastEnvironment({REPLAY_WINDOWS_COMPUTE:'1',REPLAY_WINDOWS_GPU_BATCH:'16',NODE_WEBGL_BACKEND:'vulkan',REPLAY_WINDOWS_NVIDIA_ADAPTER:'0',Path:'test-path'});
 assert.equal(env.REPLAY_WINDOWS_COMPUTE,'0');assert.equal(env.REPLAY_WINDOWS_GPU_BATCH,'4');assert.equal(env.Path,'test-path');
 assert.equal(env.NODE_WEBGL_BACKEND,'d3d11');assert.equal(env.REPLAY_WINDOWS_NVIDIA_ADAPTER,'1');
@@ -46,4 +46,17 @@ assert.deepEqual(groups,[3,2,1]);
 await assert.rejects(probeWorkerCount({jobs:3,explicit:true,probe:async()=>{throw Error('Session limit')}}),/Session limit/);
 await assert.rejects(probeWorkerCount({jobs:1,probe:async()=>{throw Error('Unavailable')}}),/Unavailable/);
 await assert.rejects(probeWorkerCount({jobs:3,probe:async()=>{const error=Error('Cancelled');error.cancelled=true;throw error;}}),/Cancelled/);
+// Apple Silicon parallel hybrid plan across M1 Air (8GB) -> M5 Ultra (96GB)
+const m1Air8=macParallelPlan({cores:8,memoryBytes:1*gib,totalMemoryBytes:8*gib},{roundCount:12,liveVersus:false,hasVT:true});
+assert.equal(m1Air8.workerCount,2);assert.equal(m1Air8.vtCount,1);assert.equal(m1Air8.vtShare,0.45);assert.equal(m1Air8.surfaces,16);assert.equal(m1Air8.domProcs,1);assert.equal(m1Air8.domConcurrency,2);assert.equal(m1Air8.aacChunks,4);
+const m1Air8_4k=macParallelPlan({cores:8,memoryBytes:1*gib,totalMemoryBytes:8*gib},{width:3840,height:2160,roundCount:12,hasVT:true});
+assert.equal(m1Air8_4k.workerCount,1,'8GB MacBook falls back to solo at 4K to avoid swap');
+const m1Pro10=macParallelPlan({cores:10,memoryBytes:2*gib,totalMemoryBytes:16*gib},{roundCount:12,hasVT:true});
+assert.equal(m1Pro10.workerCount,3);assert.equal(m1Pro10.vtCount,1);assert.equal(m1Pro10.vtShare,0.36);assert.equal(m1Pro10.surfaces,32);assert.equal(m1Pro10.domConcurrency,3);
+const m3Max16=macParallelPlan({cores:16,memoryBytes:6*gib,totalMemoryBytes:36*gib},{roundCount:12,hasVT:true});
+assert.equal(m3Max16.workerCount,4);assert.equal(m3Max16.vtCount,2);assert.equal(m3Max16.vtShare,0.36);assert.equal(m3Max16.domProcs,1);
+const m5Ultra=macParallelPlan({cores:30,memoryBytes:20*gib,totalMemoryBytes:96*gib},{roundCount:12,liveVersus:true,hasVT:true});
+assert.equal(m5Ultra.workerCount,6);assert.equal(m5Ultra.vtCount,2);assert.equal(m5Ultra.vtShare,0.265);assert.equal(m5Ultra.surfaces,32);assert.equal(m5Ultra.domProcs,2);assert.equal(m5Ultra.domConcurrency,6);assert.equal(m5Ultra.aacChunks,15);
+const m1NoVT=macParallelPlan({cores:8,memoryBytes:1*gib,totalMemoryBytes:8*gib},{roundCount:12,hasVT:false});
+assert.equal(m1NoVT.workerCount,2);assert.equal(m1NoVT.vtCount,0);
 console.log('PASS: backend selection, native startup fallback, cancellation, explicit overrides, CPU/memory limits and option forwarding.');

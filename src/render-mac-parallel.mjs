@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 import ffmpeg from 'ffmpeg-static';
 import { readAppearance } from './offline/appearance.mjs';
 import { ensureLiveVersusExtras } from './offline/prepare-versus.mjs';
-import { hostResources, positiveInteger } from './offline/render-policy.mjs';
+import { hostResources, macParallelPlan, positiveInteger } from './offline/render-policy.mjs';
 import { buildLiveVersusMeta, readReplay, replayExtension, roundFrameCount } from './offline/replay.mjs';
 import {
   audioCacheDirectory,
@@ -277,16 +277,21 @@ async function main() {
   const replayInput = await readReplay(input, o.rounds);
   const { replay, seed, rounds, sourceRounds = rounds, singleplayer, roundNumbers, sourceRoundCount = rounds.length } = replayInput;
   const resources = hostResources();
-  const autoJobs = Math.min(rounds.length, Math.max(1, Math.min(6, Math.floor(resources.cores / 4))));
-  const requestedJobs = o.jobs !== undefined ? positiveInteger(o.jobs, 'jobs', 16) : autoJobs;
-  const workerCount = Math.min(rounds.length, requestedJobs);
+  const liveVersus = !!o['live-versus'];
+  const requestedJobs = o.jobs !== undefined ? positiveInteger(o.jobs, 'jobs', 16) : null;
+  const hybridEnabled = process.env.REPLAY_MAC_HYBRID !== '0';
+  let hasVTAddon = false;
+  if (hybridEnabled) {
+    try { await access(path.join(here, 'experimental/native/vt-surface-encoder.node')); hasVTAddon = true; } catch {}
+  }
+  const plan = macParallelPlan(resources, { width, height, roundCount: rounds.length, liveVersus, hasVT: hasVTAddon, requestedJobs });
+  const workerCount = plan.workerCount;
 
   // Single-player, single-round, duration preview, profile, or 1-worker runs use solo render-fast.
   if (singleplayer || rounds.length < 2 || o.duration || o.round || o.profile || workerCount < 2) {
     return delegateSolo(rawArgs);
   }
 
-  const liveVersus = !!o['live-versus'];
   const clientDirectory = path.resolve(o.client);
   const appearanceFile = o.appearance ? path.resolve(o.appearance) : null;
   const appearance = await readAppearance(appearanceFile);
@@ -328,30 +333,23 @@ async function main() {
   const rawDirectory = path.join(temp, 'raw');
   await mkdir(rawDirectory, { recursive: true });
 
-  const hybridEnabled = process.env.REPLAY_MAC_HYBRID !== '0';
-  let hasVTAddon = false;
-  if (hybridEnabled) {
-    try { await access(path.join(here, 'experimental/native/vt-surface-encoder.node')); hasVTAddon = true; } catch {}
-  }
-
   const explicitThreads = o.threads !== undefined && process.env.REPLAY_AUTO_DEFAULT_THREADS !== '1'
     ? positiveInteger(o.threads, 'threads', 32)
     : null;
   let bins;
   let binUseVT;
   let binThreads;
-  if (hasVTAddon && workerCount >= 4 && rounds.length >= 4) {
-    // Hybrid Apple Silicon scheduling:
-    // Offload ~26.5% of match frames to 2 dedicated VideoToolbox HW Media Engine workers (~0% CPU),
-    // and pack the remaining ~73.5% of frames across the remaining CPU x264 workers using all CPU cores.
+  if (plan.vtCount > 0) {
+    // Hybrid Apple Silicon scheduling scaled by host core count & RAM:
+    // Offloads vtShare (~45% on 8-core M1, ~36% on 10-16 core Pro/Max, ~26.5% on 24+ core Ultra)
+    // to dedicated VideoToolbox HW Media Engine workers (~0% CPU), packing the rest on CPU x264.
     const allItems = rounds.map((round, i) => ({
       sourceRound: roundNumbers ? roundNumbers[i] : i + 1,
       frames: roundFrameCount(round),
     })).sort((a, b) => b.frames - a.frames);
     const totalAllFrames = allItems.reduce((s, x) => s + x.frames, 0) || 1;
-    const vtTargetFrames = Math.round(totalAllFrames * 0.265);
-    const vtCount = Math.min(2, workerCount - 2);
-    const vtBins = Array.from({ length: vtCount }, () => ({ rounds: [], frames: 0 }));
+    const vtTargetFrames = Math.round(totalAllFrames * plan.vtShare);
+    const vtBins = Array.from({ length: plan.vtCount }, () => ({ rounds: [], frames: 0 }));
     const cpuItems = [];
     let vtAssigned = 0;
     for (const item of allItems) {
@@ -364,7 +362,13 @@ async function main() {
         cpuItems.push(item);
       }
     }
-    const cpuCount = Math.min(cpuItems.length, Math.max(2, workerCount - vtCount));
+    // Ensure at least one round goes to VT on short/even matches (e.g., two 50/50 rounds on an 8-core M1)
+    if (vtAssigned === 0 && cpuItems.length >= 2) {
+      const shortest = cpuItems.pop();
+      vtBins[0].rounds.push(shortest.sourceRound);
+      vtBins[0].frames += shortest.frames;
+    }
+    const cpuCount = Math.min(cpuItems.length, Math.max(1, workerCount - plan.vtCount));
     const cpuBins = Array.from({ length: cpuCount }, () => ({ rounds: [], frames: 0 }));
     for (const item of cpuItems) {
       cpuBins.sort((a, b) => a.frames - b.frames);
@@ -377,16 +381,12 @@ async function main() {
     bins = [...activeCpuBins, ...activeVtBins];
     binUseVT = [...activeCpuBins.map(() => false), ...activeVtBins.map(() => true)];
     const cpuTotalFrames = activeCpuBins.reduce((s, b) => s + b.frames, 0) || 1;
-    const threadBudget = Math.max(activeCpuBins.length * 2, Math.round(resources.cores * 1.25));
-    const maxThreadsPerBin = activeCpuBins.length <= 4 ? 10 : 8;
-    binThreads = bins.map((b, i) => binUseVT[i] ? 1 : (explicitThreads ?? Math.max(2, Math.min(maxThreadsPerBin, Math.round((b.frames / cpuTotalFrames) * threadBudget)))));
+    binThreads = bins.map((b, i) => binUseVT[i] ? 1 : (explicitThreads ?? Math.max(2, Math.min(plan.maxThreadsPerBin, Math.round((b.frames / cpuTotalFrames) * plan.threadBudget)))));
   } else {
     bins = packRoundsLPT(roundNumbers, rounds, workerCount);
     binUseVT = bins.map(() => false);
     const totalBinFrames = bins.reduce((sum, b) => sum + b.frames, 0) || 1;
-    const threadBudget = Math.max(bins.length * 2, Math.round(resources.cores * 1.15));
-    const maxThreadsPerBin = bins.length <= 4 ? 10 : 6;
-    binThreads = bins.map(b => explicitThreads ?? Math.max(2, Math.min(maxThreadsPerBin, Math.round((b.frames / totalBinFrames) * threadBudget))));
+    binThreads = bins.map(b => explicitThreads ?? Math.max(2, Math.min(plan.maxThreadsPerBin, Math.round((b.frames / totalBinFrames) * plan.threadBudget))));
   }
   const x264Threads = Math.max(...binThreads);
   const firstSourceRound = roundNumbers ? roundNumbers[0] : 1;
@@ -421,8 +421,8 @@ async function main() {
       const is = width - 60, as = height - 60;
       const ds = (is / Math.max(1, as)) < 2 ? is : 2 * as;
       const cssR = (ds / 1600) * (appearance?.video?.zoom || 1);
-      const domProcs = Math.min(2, Math.max(1, Math.floor(resources.cores / 12)));
-      const domConcurrency = Math.min(6, Math.max(3, Math.ceil(rounds.length / domProcs)));
+      const domProcs = plan.domProcs;
+      const domConcurrency = plan.domConcurrency;
       const overlayEntry = path.join(here, 'offline/dom-overlay-worker.cjs');
       const electronBinary = await electronExecutable();
       for (let s = 0; s < domProcs; s++) {
@@ -477,6 +477,7 @@ async function main() {
       REPLAY_IMPLICIT_RESOLVE: '1',
       REPLAY_PACKED_NV12: '1',
       REPLAY_GPU_BATCH: '4',
+      REPLAY_SURFACES: String(plan.surfaces),
       REPLAY_AUDIO_DECODE_CACHE: '1',
       REPLAY_NATIVE_INTERLEAVE: '1',
       REPLAY_WAIT_TEXTURES: '1',
@@ -717,7 +718,7 @@ async function main() {
       totalPcmBytes += buf.length;
     }
     const masterPcmHash = masterAudioHash.digest('hex');
-    const aacChunkCount = Math.min(16, Math.max(2, Math.floor(resources.cores / 2)));
+    const aacChunkCount = plan.aacChunks;
 
     const masterMuxTask = (async () => {
       const aacStart = performance.now();

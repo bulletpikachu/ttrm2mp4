@@ -1,7 +1,33 @@
 import {availableParallelism,freemem,totalmem} from 'node:os';
 
 export function hostResources() {
-  return {cores:availableParallelism(),memoryBytes:Math.min(freemem(),totalmem())};
+  const total=totalmem();
+  return {cores:availableParallelism(),memoryBytes:Math.min(freemem(),total),totalMemoryBytes:total};
+}
+export function macParallelPlan({cores,memoryBytes,totalMemoryBytes},{width=1920,height=1080,roundCount=2,liveVersus=false,hasVT=true,requestedJobs=null}={}) {
+  const cpu=Math.max(1,Math.floor(cores));
+  const memGiB=(totalMemoryBytes??memoryBytes)/(1024**3);
+  const pixelScale=Math.max(1,(width*height)/(1920*1080));
+  const perWorkerGiB=1.1+0.55*pixelScale;
+  const reserveGiB=liveVersus?4.2:3.2;
+  const memCap=Math.max(1,Math.floor((memGiB-reserveGiB)/perWorkerGiB));
+  const coreCap=cpu<8?1:Math.min(6,Math.floor((cpu+2)/4));
+  const autoJobs=Math.min(roundCount,Math.max(1,Math.min(coreCap,memCap)));
+  const workerCount=Math.min(roundCount,requestedJobs??autoJobs);
+  const vtCount=hasVT&&workerCount>=2&&roundCount>=2?(workerCount>=4&&roundCount>=4?2:1):0;
+  const vtShare=vtCount===0?0:cpu<=8?0.45:cpu<=16?0.36:cpu<=22?0.31:0.265;
+  const cpuWorkers=Math.max(1,workerCount-vtCount);
+  const threadBudget=vtCount>0
+    ?Math.max(cpuWorkers*2,Math.round(cpu*1.25))
+    :Math.max(workerCount*2,Math.round(cpu*1.15));
+  const maxThreadsPerBin=vtCount>0
+    ?Math.min(12,Math.max(2,cpu<=8?cpu:cpuWorkers<=4?10:8))
+    :Math.min(10,Math.max(2,cpu<=8?Math.ceil(cpu*0.75):workerCount<=4?10:6));
+  const domProcs=cpu>=24&&memGiB>=24?2:1;
+  const domConcurrency=memGiB<12?2:memGiB<20?Math.min(3,Math.max(2,roundCount)):Math.min(6,Math.max(3,Math.ceil(roundCount/domProcs)));
+  const surfaces=memGiB<12||(pixelScale>1.5&&memGiB<24)?16:32;
+  const aacChunks=Math.min(16,Math.max(2,Math.floor(cpu/2)));
+  return {autoJobs,workerCount,vtCount,vtShare,cpuWorkers,threadBudget,maxThreadsPerBin,domProcs,domConcurrency,surfaces,aacChunks};
 }
 export function resourceDefaults({cores,memoryBytes},width=1920,height=1080) {
   const cpu=Math.max(1,Math.floor(cores));
