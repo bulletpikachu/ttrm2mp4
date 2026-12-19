@@ -45,7 +45,7 @@ Selected rounds play in match order, and individual clips keep their original ro
 
 `ttrm2mp4` uses native GPU rendering and encoding to speed up exports. When a native backend isn’t available, it automatically falls back to Chrome (or bundled Electron in the desktop app).
 
-- **Apple Silicon (macOS):** Accelerated with **Metal**, **VideoToolbox**, and parallel round sharding (`x264` + hardware H.264), reaching **10.4× real-time** on an M3 Pro (solo) and **44.3× real-time** total (**51.8×** rendering) on an M5 Ultra at 1080p60.
+- **Apple Silicon (macOS):** Accelerated with **Metal**, **VideoToolbox**, and parallel round sharding (`x264` + hardware H.264), reaching **10.4× real-time** on an M3 Pro (solo) and **40.7× real-time** total (**47.5×** rendering) on an M5 Ultra at 1080p60.
 - **Windows (NVIDIA):** Accelerated with **Direct3D 11** and **NVENC**, reaching **7.2× real-time** at 1080p60 on an RTX 2060.
 - **Windows (AMD):** Native AMD acceleration is not currently supported.
 

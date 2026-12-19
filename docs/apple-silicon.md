@@ -2,7 +2,7 @@
 
 Platform-specific architecture, benchmarks, and historical investigation notes for macOS `arm64` native exports. See [AGENTS.md](AGENTS.md) for general project guidelines and [native-setup.md](native-setup.md) for setup/usage.
 
-## Current verified pipeline — Parallel hybrid renderer (44.3× M5 Ultra)
+## Current verified pipeline — Parallel hybrid renderer (40.7× M5 Ultra)
 
 Multi-round Apple Silicon exports via `npm run render-fast` (or `npm run render`) automatically dispatch to [src/render-mac-parallel.mjs](../src/render-mac-parallel.mjs) when the host has `>= 8` cores and enough RAM for `>= 2` workers. Single-player, single-round, preview (`--duration`, `--round`), profiled, quality-sampled, and low-RAM 4K exports stay on the solo `render-fast` path.
 
@@ -10,11 +10,11 @@ Multi-round Apple Silicon exports via `npm run render-fast` (or `npm run render`
 
 | Mode | Solo baseline | Parallel hybrid | Pure render phase |
 | --- | --- | --- | --- |
-| Standard replay (`461.9s`) | `19.34s` (`23.90×` total / `26.49×` render) | **`10.43s` (`44.29×` total / `51.82×` render)** | `~7.0–7.3s` (`~63–66×`) |
+| Standard replay (`462.3s`) | `19.34s` (`23.90×` total / `26.49×` render) | **`11.35s` (`40.73×` total / `47.51×` render)** | `~6.5–7.8s` (`~60–71×`) |
 | `--live-versus` (`572.3s`) | `28.24s` (`20.28×` total / `22.65×` render) | **`19.60–20.78s` (`27.5–29.2×` total / `29.9–33.3×` render)** | — |
 
 ### Architecture
-- **Independent round sharding:** Rounds are bin-packed across parallel Electron/ANGLE Metal workers with zero simulation of earlier rounds. Workers use `REPLAY_NATIVE_CLIENT=1`, `REPLAY_CHROMIUM_SOFTWARE=1`, `REPLAY_MAIN_INTERACTIVE=1`, `REPLAY_GPU_QOS=initiated`, and `REPLAY_CPU_ACTIVITY=1`.
+- **Independent round sharding:** Rounds are partitioned into strictly contiguous ranges via 1D minimax DP across parallel Electron/ANGLE Metal workers, with a race-free mid-match background warmup (`30` frames → wait for `ec` texture decode → `90` frames). In standard replay mode, each mid-match shard includes a 1-round headless lead-in (`--worker-rounds`, skipping rendering except `warmDraw` on the final 120 frames, with DP cut weighting `0.22` preferring short lead-in rounds) so the previous round's fading winning board and KO particle/SFX tails overlap canonically as the new boards slide in; `--live-versus` skips lead-in since `#scoreslide` clears both boards between rounds. Workers use `REPLAY_NATIVE_CLIENT=1`, `REPLAY_CHROMIUM_SOFTWARE=1`, `REPLAY_MAIN_INTERACTIVE=1`, `REPLAY_GPU_QOS=initiated`, and `REPLAY_CPU_ACTIVITY=1`.
 - **Hybrid CPU `x264` + HW VideoToolbox H.264:** [vt-surface-encoder.mm](../src/experimental/native/vt-surface-encoder.mm) (built by [build-vt-surface.mjs](../scripts/build-vt-surface.mjs)) encodes standard 2-plane NV12 `IOSurface`s zero-copy through Apple Silicon VideoToolbox (`Quality = 0.80`, ~49.4 dB avg / 48.4 dB min PSNR, ~0% CPU), while CPU workers run `x264` (`QP 18`, ~50.4 dB avg / 48.8 dB min PSNR, 1 MiB buffered output in [x264-surface-encoder.mm](../src/experimental/native/x264-surface-encoder.mm)). Mixed `avc1` streams were verified on both FFmpeg and Apple hardware decode (`ffmpeg -hwaccel videotoolbox`).
 - **Native C++ continuous BGM mixing:** Workers render pure SFX PCM (`--shard-sfx-only`) while Round 1 preloads/exports BGM metadata; `mixBgm` in [audio-mixer.cc](../src/experimental/native/audio-mixer.cc) mixes exact looping browser-decoded BGM and exponential fade-outs in memory.
 - **Parallel gapless AAC + `concat:` MP4 mux:** Master audio encodes across parallel overlapped-MDCT ADTS FFmpeg chunks (4-frame lead-in, dropping `1 + leadFrames` priming frames, verified bit-exact sample count and `< -64 dB` splice diff), then stream-copies into MP4 via FFmpeg `concat:` with reserved `-moov_size` (`~1.5s` total post-render mux, including round MP4s piped directly from memory).

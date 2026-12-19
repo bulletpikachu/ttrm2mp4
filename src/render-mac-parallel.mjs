@@ -199,19 +199,91 @@ async function loadCachedBgmChannels(clientDirectory, songName, sampleRate, elec
   return { left, right, length: meta.length };
 }
 
-function packRoundsLPT(roundNumbers, rounds, workerCount) {
-  const bins = Array.from({ length: workerCount }, () => ({ rounds: [], frames: 0 }));
+// Partition rounds into strictly contiguous ranges via exact 1D minimax DP so
+// no worker ever jumps across non-adjacent rounds. When leadInWeight > 0 (standard
+// replay mode), each mid-match shard simulates 1 preceding round headless so the
+// previous round's winning board & debris fade out overlapping the next round's
+// boards identically to the real replay viewer; the DP accounts for that lead-in
+// cost and naturally prefers cutting after shorter rounds.
+function partitionRoundsContiguous(roundNumbers, rounds, workerCount, leadInWeight = 0) {
+  const n = rounds.length;
+  const k = Math.max(1, Math.min(workerCount, n));
   const items = rounds.map((round, i) => ({
     sourceRound: roundNumbers ? roundNumbers[i] : i + 1,
     frames: roundFrameCount(round),
-  })).sort((a, b) => b.frames - a.frames);
-  for (const item of items) {
-    const target = bins.reduce((a, b) => (a.frames <= b.frames ? a : b));
-    target.rounds.push(item.sourceRound);
-    target.frames += item.frames;
+  }));
+  const prefix = new Array(n + 1).fill(0);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + items[i].frames;
+
+  // dp[g][i] = min possible max effective bin cost partitioning items[0..i-1] into g contiguous bins
+  const dp = Array.from({ length: k + 1 }, () => new Array(n + 1).fill(Infinity));
+  const split = Array.from({ length: k + 1 }, () => new Array(n + 1).fill(0));
+  dp[0][0] = 0;
+  for (let g = 1; g <= k; g++) {
+    for (let i = g; i <= n; i++) {
+      for (let j = g - 1; j < i; j++) {
+        const leadCost = (leadInWeight > 0 && j > 0) ? Math.round(items[j - 1].frames * leadInWeight) : 0;
+        const cost = Math.max(dp[g - 1][j], prefix[i] - prefix[j] + leadCost);
+        if (cost < dp[g][i]) {
+          dp[g][i] = cost;
+          split[g][i] = j;
+        }
+      }
+    }
   }
-  for (const bin of bins) bin.rounds.sort((a, b) => a - b);
-  return bins.filter(b => b.rounds.length > 0);
+
+  const bins = [];
+  let cur = n;
+  for (let g = k; g >= 1; g--) {
+    const prev = split[g][cur];
+    const slice = items.slice(prev, cur);
+    const leadInRound = (leadInWeight > 0 && prev > 0) ? items[prev - 1].sourceRound : null;
+    const leadInFrames = (leadInWeight > 0 && prev > 0) ? items[prev - 1].frames : 0;
+    bins.push({
+      rounds: slice.map(x => x.sourceRound),
+      frames: prefix[cur] - prefix[prev],
+      leadInRound,
+      leadInFrames,
+    });
+    cur = prev;
+  }
+  bins.reverse();
+  return bins;
+}
+
+function chooseHybridVtBins(bins, vtCount, vtShare) {
+  const m = bins.length;
+  const useVT = new Array(m).fill(false);
+  if (vtCount <= 0 || m <= vtCount) return useVT;
+  const total = bins.reduce((s, b) => s + b.frames, 0) || 1;
+  const target = total * vtShare;
+
+  if (vtCount === 1) {
+    let bestIdx = 0;
+    let bestErr = Infinity;
+    for (let i = 0; i < m; i++) {
+      const err = Math.abs(bins[i].frames - target);
+      if (err < bestErr) { bestErr = err; bestIdx = i; }
+    }
+    useVT[bestIdx] = true;
+    return useVT;
+  }
+
+  // vtCount === 2: both VT workers share the Media Engine pool, so total VT frames
+  // determines wall time; prefer totals close to target without overshooting.
+  let bestPair = [0, 1];
+  let bestScore = Infinity;
+  for (let i = 0; i < m; i++) {
+    for (let j = i + 1; j < m; j++) {
+      const sum = bins[i].frames + bins[j].frames;
+      const diff = sum - target;
+      const score = diff > 0 ? diff * 1.4 : -diff;
+      if (score < bestScore) { bestScore = score; bestPair = [i, j]; }
+    }
+  }
+  useVT[bestPair[0]] = true;
+  useVT[bestPair[1]] = true;
+  return useVT;
 }
 
 async function delegateSolo(rawArgs) {
@@ -336,58 +408,17 @@ async function main() {
   const explicitThreads = o.threads !== undefined && process.env.REPLAY_AUTO_DEFAULT_THREADS !== '1'
     ? positiveInteger(o.threads, 'threads', 32)
     : null;
-  let bins;
-  let binUseVT;
-  let binThreads;
-  if (plan.vtCount > 0) {
-    // Hybrid Apple Silicon scheduling scaled by host core count & RAM:
-    // Offloads vtShare (~45% on 8-core M1, ~36% on 10-16 core Pro/Max, ~26.5% on 24+ core Ultra)
-    // to dedicated VideoToolbox HW Media Engine workers (~0% CPU), packing the rest on CPU x264.
-    const allItems = rounds.map((round, i) => ({
-      sourceRound: roundNumbers ? roundNumbers[i] : i + 1,
-      frames: roundFrameCount(round),
-    })).sort((a, b) => b.frames - a.frames);
-    const totalAllFrames = allItems.reduce((s, x) => s + x.frames, 0) || 1;
-    const vtTargetFrames = Math.round(totalAllFrames * plan.vtShare);
-    const vtBins = Array.from({ length: plan.vtCount }, () => ({ rounds: [], frames: 0 }));
-    const cpuItems = [];
-    let vtAssigned = 0;
-    for (const item of allItems) {
-      if (vtAssigned + item.frames <= vtTargetFrames * 1.1) {
-        vtBins.sort((a, b) => a.frames - b.frames);
-        vtBins[0].rounds.push(item.sourceRound);
-        vtBins[0].frames += item.frames;
-        vtAssigned += item.frames;
-      } else {
-        cpuItems.push(item);
-      }
-    }
-    // Ensure at least one round goes to VT on short/even matches (e.g., two 50/50 rounds on an 8-core M1)
-    if (vtAssigned === 0 && cpuItems.length >= 2) {
-      const shortest = cpuItems.pop();
-      vtBins[0].rounds.push(shortest.sourceRound);
-      vtBins[0].frames += shortest.frames;
-    }
-    const cpuCount = Math.min(cpuItems.length, Math.max(1, workerCount - plan.vtCount));
-    const cpuBins = Array.from({ length: cpuCount }, () => ({ rounds: [], frames: 0 }));
-    for (const item of cpuItems) {
-      cpuBins.sort((a, b) => a.frames - b.frames);
-      cpuBins[0].rounds.push(item.sourceRound);
-      cpuBins[0].frames += item.frames;
-    }
-    for (const b of [...vtBins, ...cpuBins]) b.rounds.sort((a, b2) => a - b2);
-    const activeVtBins = vtBins.filter(b => b.rounds.length > 0);
-    const activeCpuBins = cpuBins.filter(b => b.rounds.length > 0);
-    bins = [...activeCpuBins, ...activeVtBins];
-    binUseVT = [...activeCpuBins.map(() => false), ...activeVtBins.map(() => true)];
-    const cpuTotalFrames = activeCpuBins.reduce((s, b) => s + b.frames, 0) || 1;
-    binThreads = bins.map((b, i) => binUseVT[i] ? 1 : (explicitThreads ?? Math.max(2, Math.min(plan.maxThreadsPerBin, Math.round((b.frames / cpuTotalFrames) * plan.threadBudget)))));
-  } else {
-    bins = packRoundsLPT(roundNumbers, rounds, workerCount);
-    binUseVT = bins.map(() => false);
-    const totalBinFrames = bins.reduce((sum, b) => sum + b.frames, 0) || 1;
-    binThreads = bins.map(b => explicitThreads ?? Math.max(2, Math.min(plan.maxThreadsPerBin, Math.round((b.frames / totalBinFrames) * plan.threadBudget))));
-  }
+  // Standard replay mode transitions overlap the outgoing winning board with the
+  // incoming round's boards; include a 1-round headless lead-in on mid-match shards
+  // (live-versus clears boards completely during #scoreslide so needs no lead-in).
+  const leadInWeight = liveVersus ? 0 : 0.22;
+  const bins = partitionRoundsContiguous(roundNumbers, rounds, workerCount, leadInWeight);
+  const binUseVT = chooseHybridVtBins(bins, plan.vtCount, plan.vtShare);
+  const cpuTotalFrames = bins.reduce((sum, b, i) => sum + (binUseVT[i] ? 0 : b.frames), 0) || 1;
+  const maxCpuThreads = Math.min(12, Math.max(plan.maxThreadsPerBin, Math.ceil(resources.cores * 0.45)));
+  const binThreads = bins.map((b, i) => binUseVT[i]
+    ? 1
+    : (explicitThreads ?? Math.max(2, Math.min(maxCpuThreads, Math.round((b.frames / cpuTotalFrames) * plan.threadBudget)))));
   const x264Threads = Math.max(...binThreads);
   const firstSourceRound = roundNumbers ? roundNumbers[0] : 1;
 
@@ -491,13 +522,18 @@ async function main() {
     const completedRounds = new Map();
     const workerTasks = bins.map((bin, idx) => {
       const hasFirstRound = bin.rounds.includes(firstSourceRound);
+      const workerSourceRounds = bin.leadInRound !== null ? [bin.leadInRound, ...bin.rounds] : bin.rounds;
+      const workerRenderLocalIndices = bin.leadInRound !== null
+        ? bin.rounds.map((_, i) => i + 2).join(',')
+        : null;
       const args = [
         renderWorker, input, path.join(temp, `shard-${idx}.mp4`),
         '--engine', 'electron', '--native-webgl', '--native-encoder',
         '--export-rounds', '--deterministic',
         '--shard-mode', '--shard-sfx-only',
         ...(hasFirstRound ? ['--shard-preload-bgm'] : []),
-        '--rounds', bin.rounds.join(','),
+        '--rounds', workerSourceRounds.join(','),
+        ...(workerRenderLocalIndices ? ['--worker-rounds', workerRenderLocalIndices] : []),
         '--width', String(width), '--height', String(height), '--fps', String(fps),
         '--client', clientDirectory,
         '--worker-video-dir', rawDirectory,

@@ -467,10 +467,26 @@ async function main() {
       window.__timeline.freeze({deterministic});
       if(deterministic)for(const ticker of new Set([__native.app.ticker,__native.pixi.Ticker.shared,__native.pixi.Ticker.system])){ticker.lastTime=__timeline.time;ticker._lastFrame=__timeline.time;}
       if(deterministic){
-        // Finish the already-loaded menu's visual fade using virtual time;
-        // real loading speed should not decide the first replay frame opacity.
-        const warmupFrames = shardStartsMidMatch ? 1 : 90;
-        for(let frame=0;frame<warmupFrames;frame++){__timeline.step(1000/60);for(let settle=0;settle<16;settle++)await Promise.resolve()}
+        if (shardStartsMidMatch) {
+          // Step 30 virtual frames (500ms) so tetrio.js's 300ms startup timer triggers ai()
+          // and begins loading the deterministic background image, wait for the real-time
+          // image decode to finish and attach to ec, then step 90 virtual frames (1500ms)
+          // so Jl's 800ms delay + 500ms alpha fade (0->1) finishes before frame 0.
+          for(let frame=0;frame<30;frame++){__timeline.step(1000/60);for(let settle=0;settle<16;settle++)await Promise.resolve()}
+          const bgReady=()=>{const kids=__native.backgroundContainer?.children;return kids&&kids.length>0&&kids.every(c=>c.texture?.valid);};
+          const realYield=()=>new Promise(r=>{const mc=new MessageChannel();mc.port1.onmessage=r;mc.port2.postMessage(0);});
+          const deadline=__timeline.wallNow()+3000;
+          while(!bgReady()&&__timeline.wallNow()<deadline){
+            const pending=Object.values(__native.pixi.utils.BaseTextureCache).filter(t=>t.resource?.source instanceof HTMLImageElement&&!t.valid);
+            if(pending.length)await Promise.allSettled(pending.map(t=>t.resource.load()));
+            else await realYield();
+          }
+          for(let frame=0;frame<90;frame++){__timeline.step(1000/60);for(let settle=0;settle<16;settle++)await Promise.resolve()}
+        } else {
+          // Finish the already-loaded menu's visual fade using virtual time;
+          // real loading speed should not decide the first replay frame opacity.
+          for(let frame=0;frame<90;frame++){__timeline.step(1000/60);for(let settle=0;settle<16;settle++)await Promise.resolve()}
+        }
         if(typeof process!=='undefined'&&process.env.REPLAY_WAIT_TEXTURES==='1'){
           // Seed the export from a completed menu draw. A texture can be ready
           // before the real-time ticker has drawn it into the old MSAA buffer.
